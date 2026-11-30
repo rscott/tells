@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Tells",
   "version": "0.1.0",
-  "description": "Underlines AI-slop phrases on web pages, using the Tells app's rules. Text is checked locally by Tells, never sent anywhere.",
+  "description": "Marks web page text that reads like AI writing and checks your drafts. Needs the free Tells app, which runs on your computer.",
   "icons": {
     "16": "toolbar-16.png",
     "48": "icon-48.png",

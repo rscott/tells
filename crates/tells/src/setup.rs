@@ -25,8 +25,15 @@
 
 use std::path::{Path, PathBuf};
 
-/// Chrome extension id, fixed by the "key" in its manifest.
-pub const EXT_ID: &str = "mhpjpgeahlbanbkcjjcnicjajmldbeid";
+/// Chrome extension ids allowed to talk to tells-host: the unpacked one,
+/// fixed by the "key" in extensions/chrome/manifest.json, and the Chrome
+/// Web Store one (the store assigns its own id and drops the key, see
+/// scripts/package-chrome-extension.mjs). Keep scripts/bundle-macos.sh's
+/// EXT_IDS the same.
+pub const EXT_IDS: &[&str] = &[
+    "mhpjpgeahlbanbkcjjcnicjajmldbeid", // unpacked (development)
+    "iidcoblamjmeodjaopjcfjgklbaoinoe", // Chrome Web Store
+];
 const HOST_NAME: &str = "com.rscott.tells";
 
 #[derive(Debug, Default)]
@@ -298,7 +305,7 @@ fn host_manifest(app: &Path) -> String {
         "description": "Tells: checks page text against the Tells rules",
         "path": path.to_string_lossy(),
         "type": "stdio",
-        "allowed_origins": [format!("chrome-extension://{EXT_ID}/")],
+        "allowed_origins": EXT_IDS.iter().map(|id| format!("chrome-extension://{id}/")).collect::<Vec<_>>(),
     });
     format!("{}\n", serde_json::to_string_pretty(&v).unwrap_or_default())
 }
@@ -494,6 +501,17 @@ mod win_tests {
 #[cfg(all(test, not(windows)))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn host_allows_every_extension_id_and_the_mac_script_agrees() {
+        let v: serde_json::Value = serde_json::from_str(&host_manifest(Path::new("/x/Tells.app"))).unwrap();
+        let origins: Vec<&str> = v["allowed_origins"].as_array().unwrap().iter().map(|o| o.as_str().unwrap()).collect();
+        let want: Vec<String> = EXT_IDS.iter().map(|id| format!("chrome-extension://{id}/")).collect();
+        assert_eq!(origins, want);
+        let script = include_str!("../../../scripts/bundle-macos.sh");
+        let line = script.lines().find(|l| l.starts_with("EXT_IDS=")).expect("EXT_IDS in bundle-macos.sh");
+        assert_eq!(line, format!("EXT_IDS=\"{}\"", EXT_IDS.join(" ")), "bundle-macos.sh EXT_IDS differs from setup.rs");
+    }
 
     fn tmp(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("tells-setup-{name}-{}", std::process::id()));

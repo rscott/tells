@@ -21,6 +21,15 @@ Install (once):
 The extension id is fixed by the `key` in `manifest.json`
 (`mhpjpgeahlbanbkcjjcnicjajmldbeid`), which the host registration allows.
 
+Chrome Web Store: `node scripts/package-chrome-extension.mjs` writes
+`dist/tells-chrome-<version>.zip`, the file to upload. It drops the `key`
+(the store refuses it and gives the extension its own id) and the README.
+Raise `version` in `manifest.json` for every upload (`--last=<published
+version>` checks it). The store id (`iidcoblamjmeodjaopjcfjgklbaoinoe`) is in `EXT_IDS` in
+`crates/tells/src/setup.rs` and `scripts/bundle-macos.sh`, so a store
+install can reach the app. Without the app, the popup links to
+usetells.app.
+
 Skips: password fields, credit-card and one-time-code fields, code blocks,
 Google Docs/Slides and PowerPoint for the web (canvas or slide images; the
 Tells app reads those by screenshot, and scores a Google Slides or

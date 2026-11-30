@@ -133,6 +133,7 @@ const toTab = (tab, msg) => (tab ? api.tabs.sendMessage(tab.id, msg).catch(() =>
   paint();
 
   const openApp = document.getElementById("open-app");
+  const getApp = document.getElementById("get-app");
   openApp.addEventListener("click", async () => {
     await ask({ type: "openApp" });
     setTimeout(async () => {
@@ -148,12 +149,22 @@ const toTab = (tab, msg) => (tab ? api.tabs.sendMessage(tab.id, msg).catch(() =>
     const detail = document.getElementById("detail");
     detail.textContent = "";
     openApp.hidden = true;
+    getApp.hidden = true;
     robot("x");
     showItems([]);
     if (st && st.error) {
       head.textContent = "Can't reach the Tells app";
-      detail.textContent = st.canOpen ? "Open Tells to check this page." : "Is Tells running?";
+      // Chrome can't start the app; without it (a store install on a
+      // computer that never had Tells) the extension does nothing, so
+      // point to the download.
+      const desktop = !st.canOpen && st.device !== "iPhone";
+      detail.textContent = st.canOpen
+        ? "Open Tells to check this page."
+        : desktop
+          ? "This extension needs the free Tells app for Mac or Windows. Is it installed and running?"
+          : "Is Tells running?";
       openApp.hidden = !st.canOpen;
+      getApp.hidden = !desktop;
       return;
     }
     if (!siteOn.checked) {

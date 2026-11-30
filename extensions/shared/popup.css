@@ -48,6 +48,7 @@ input[type=checkbox]:checked::after { left: 22px; }
 .app-setting.disabled { opacity: .45; }
 .open-app { margin-top: 12px; width: 100%; border: 0; border-radius: 9px; padding: 9px 0; font: 600 14px -apple-system, system-ui, sans-serif; color: #fff; background: #6D3FC0; cursor: pointer; }
 .open-app[hidden] { display: none; }
+a.open-app { display: block; text-align: center; text-decoration: none; box-sizing: border-box; }
 button:not(:disabled), .item, label.row { cursor: pointer; }
 /* No pointer to hover with (the iPhone): a tap always opens the card. */
 @media (hover: none) { .hover-row { display: none; } }

@@ -145,9 +145,12 @@ if [ -n "${TELLS_NO_HOST_REGISTER:-}" ]; then
   echo "built $APP ($VERSION build $BUILD), signed by: $SIGN_ID"
   exit 0
 fi
-# Register the host with Chrome for the extension in extensions/chrome (its
-# id is fixed by the "key" in its manifest).
-EXT_ID="mhpjpgeahlbanbkcjjcnicjajmldbeid"
+# Register the host with Chrome for the extension: the unpacked one in
+# extensions/chrome (id fixed by the "key" in its manifest) and the Chrome
+# Web Store one. Keep EXT_IDS in crates/tells/src/setup.rs the same.
+EXT_IDS="mhpjpgeahlbanbkcjjcnicjajmldbeid iidcoblamjmeodjaopjcfjgklbaoinoe"
+ORIGINS=""
+for id in $EXT_IDS; do ORIGINS="$ORIGINS${ORIGINS:+, }\"chrome-extension://$id/\""; done
 HOSTS="$HOME/Library/Application Support/Google/Chrome/NativeMessagingHosts"
 mkdir -p "$HOSTS"
 cat > "$HOSTS/com.rscott.tells.json" <<JSON
@@ -156,7 +159,7 @@ cat > "$HOSTS/com.rscott.tells.json" <<JSON
   "description": "Tells: checks page text against the Tells rules",
   "path": "$(pwd)/$APP/Contents/MacOS/tells-host",
   "type": "stdio",
-  "allowed_origins": ["chrome-extension://$EXT_ID/"]
+  "allowed_origins": [$ORIGINS]
 }
 JSON
 
