@@ -200,6 +200,11 @@ struct ContentArea {
     parts: Option<DeckArea>,
 }
 
+/// Largest share of a window thumbnail's cells that may differ for the last
+/// visibility mask to be reused (a caret blink or a ticking timestamp stays
+/// under it; a popover or a scrolled pane goes well over).
+const MASK_THUMB_SAME: f64 = 0.002;
+
 /// Counters from the last read, safe to log.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct Stats {
@@ -226,6 +231,13 @@ pub struct Stats {
     /// Text read through accessibility, with a screenshot (capture ms,
     /// recognition ms, lines) as the visibility mask.
     pub mask: Option<(f64, f64, usize)>,
+    /// The mask above is the previous read's, kept because neither the text
+    /// read nor the window's pixels changed since it was taken.
+    pub mask_reused: bool,
+    /// Why the last mask couldn't be reused: "new" (none to reuse),
+    /// "text" (the read differs) or "pixels" (the window's picture does),
+    /// with the share of thumbnail cells that changed.
+    pub mask_miss: Option<(&'static str, f64)>,
     pub ocr_fail: Option<&'static str>,
     /// Text boxes whose text accessibility gives but can't place on screen
     /// (an app that draws its own text, such as a terminal), read from a
@@ -306,6 +318,11 @@ pub struct MacTextSource {
     mask_on: bool,
     /// The last screenshot's lines: screen rect and their words.
     mask: Option<Vec<(Rect, Vec<String>)>>,
+    /// What the mask was taken over: a fingerprint of the accessibility read
+    /// (text, where each element sat, the window frame; the text itself is
+    /// not kept), a thumbnail of the window, and the screenshot's stats.
+    /// (A walk clears `page`, so the page is kept here too.)
+    mask_basis: Option<(u64, ocr::Thumb, Page)>,
     /// Visible frames of the text boxes the last walk found holding text it
     /// can't place on screen; see [`Stats::unplaced`].
     unplaced: Vec<Rect>,
@@ -401,6 +418,7 @@ impl MacTextSource {
             content: None,
             mask_on: false,
             mask: None,
+            mask_basis: None,
             unplaced: Vec::new(),
             stats: Stats::default(),
         }
@@ -447,6 +465,7 @@ impl MacTextSource {
         if self.mask_on != on {
             self.mask_on = on;
             self.mask = None;
+            self.mask_basis = None;
             self.stale = true;
         }
     }
@@ -488,6 +507,30 @@ impl MacTextSource {
         });
         self.page = Some(page);
         out
+    }
+
+    /// Hash of what an accessibility read found: each snapshot's text and
+    /// visible range, where each element sits, and the window frame. Only
+    /// the hash is kept.
+    fn read_fingerprint(&self, out: &[TextSnapshot]) -> u64 {
+        use std::collections::hash_map::DefaultHasher;
+        use std::hash::{Hash, Hasher};
+        let px = |r: &Rect, h: &mut DefaultHasher| {
+            (r.x.round() as i64, r.y.round() as i64, r.w.round() as i64, r.h.round() as i64).hash(h)
+        };
+        let mut h = DefaultHasher::new();
+        for s in out {
+            s.text.expose().hash(&mut h);
+            (s.visible.start, s.visible.end, s.target).hash(&mut h);
+        }
+        for (t, _, f) in &self.anchors {
+            t.hash(&mut h);
+            px(f, &mut h);
+        }
+        if let Some(w) = &self.window {
+            px(w, &mut h);
+        }
+        h.finish()
     }
 
     /// Take the screenshot the visibility mask is made from.
@@ -1485,10 +1528,48 @@ impl TextSource for MacTextSource {
         let mut out = out;
         if self.mask_on && ax_read && !out.is_empty() {
             // The mask's screenshot also reads the boxes it can't place.
-            self.read_mask();
+            // It costs a full-window capture and text recognition (~150-300
+            // ms), while apps re-announce unchanged content all the time (a
+            // timestamp ticking over, a presence dot): when the text read
+            // and the window's pixels are both as they were when the last
+            // mask was taken, that mask still holds.
+            let key = self.read_fingerprint(&out);
+            let thumb = self.pid.and_then(ocr::window_thumb);
+            let miss = match (&self.mask_basis, &thumb) {
+                _ if self.mask.is_none() => Some(("new", 0.0)),
+                (Some((k, t, _)), Some(now)) => {
+                    let changed = t.changed(now);
+                    if *k != key {
+                        Some(("text", changed))
+                    } else if changed > MASK_THUMB_SAME {
+                        Some(("pixels", changed))
+                    } else {
+                        None
+                    }
+                }
+                _ => Some(("new", 0.0)),
+            };
+            match (miss, &self.mask_basis) {
+                (None, Some((_, _, page))) => {
+                    self.stats.mask = Some((page.capture_ms, page.ocr_ms, page.lines.len()));
+                    self.stats.mask_reused = true;
+                    self.page = Some(page.clone());
+                }
+                _ => {
+                    self.stats.mask_miss = miss;
+                    self.read_mask();
+                    self.mask_basis = match (&self.page, thumb) {
+                        (Some(p), Some(t)) if self.mask.is_some() && self.stats.mask.is_some() => {
+                            Some((key, t, p.clone()))
+                        }
+                        _ => None,
+                    };
+                }
+            }
             out.extend(self.text_without_ax());
         } else {
             self.mask = None;
+            self.mask_basis = None;
             if ax_read && !self.unplaced.is_empty() {
                 out.extend(self.read_unplaced(out.is_empty()));
             }

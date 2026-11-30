@@ -296,6 +296,16 @@ struct State {
     thumb: Option<crate::platform::Thumb>,
     /// The window is changing; read again once it holds still.
     redrawing: bool,
+    /// Re-reads the window thumbnail asked for in a row with nobody
+    /// touching the computer (content that changes by itself: live numbers,
+    /// a ticking clock). Each one waits twice as long as the last.
+    auto_reads: u32,
+    auto_last: Option<Instant>,
+    /// A re-read the thumbnail asked for that is waiting out that gap
+    /// (`Some(rewalk)`).
+    auto_owed: Option<bool>,
+    /// The next command is the re-read sent from here, not something new.
+    auto_sent: bool,
     /// The window changed a little (typing); read again once it holds still.
     edited: bool,
     /// A `Cmd::Changed` came in since the last scan.
@@ -375,6 +385,10 @@ pub fn run(rx: Receiver<Cmd>, tx: Sender<Cmd>, trusted: bool, post: impl Fn(Out)
         front_window: None,
         thumb: None,
         redrawing: false,
+        auto_reads: 0,
+        auto_last: None,
+        auto_owed: None,
+        auto_sent: false,
         edited: false,
         changed: false,
         box_frame: None,
@@ -412,6 +426,23 @@ pub fn run(rx: Receiver<Cmd>, tx: Sender<Cmd>, trusted: bool, post: impl Fn(Out)
         if (by_screenshot || native_mac) && !st.paused {
             match rx.recv_timeout(Duration::from_millis(1000)) {
                 Ok(c) => {
+                    let ours = std::mem::take(&mut st.auto_sent);
+                    // An app read by screenshot that keeps announcing
+                    // changes (Activity Monitor's table) is re-read on the
+                    // same back-off as changes only the thumbnail sees:
+                    // each read is a full OCR pass.
+                    if by_screenshot && !ours {
+                        if let Cmd::Dirty { rewalk } | Cmd::Changed { rewalk } = c {
+                            auto_read(&mut st, &tx, rewalk);
+                            continue;
+                        }
+                    }
+                    // Anything else but our own re-read (a scroll, a
+                    // switch, a setting) starts the back-off over.
+                    if !ours {
+                        st.auto_reads = 0;
+                        st.auto_owed = None;
+                    }
                     st.apply(c);
                     if !debounce_and_scan(&mut st, &rx, &tx, &post) {
                         return;
@@ -454,14 +485,16 @@ pub fn run(rx: Receiver<Cmd>, tx: Sender<Cmd>, trusted: bool, post: impl Fn(Out)
                         }
                     } else if st.redrawing {
                         st.redrawing = false;
-                        let _ = tx.send(Cmd::Dirty { rewalk: true });
+                        auto_read(&mut st, &tx, true);
                     } else if by_screenshot && change >= THUMB_EDITED {
                         // Typing: apps read by screenshot may not report
                         // edits over accessibility.
                         st.edited = true;
                     } else if st.edited {
                         st.edited = false;
-                        let _ = tx.send(Cmd::Dirty { rewalk: false });
+                        auto_read(&mut st, &tx, false);
+                    } else if let Some(rewalk) = st.auto_owed {
+                        auto_read(&mut st, &tx, rewalk);
                     }
                 }
                 Err(RecvTimeoutError::Disconnected) => return,
@@ -522,6 +555,36 @@ pub fn run(rx: Receiver<Cmd>, tx: Sender<Cmd>, trusted: bool, post: impl Fn(Out)
             return;
         }
     }
+}
+
+/// Shortest gap between re-reads the window thumbnail asks for, doubled for
+/// each one in a row while nobody touches the computer, up to `AUTO_GAP_MAX`.
+const AUTO_GAP: Duration = Duration::from_secs(1);
+const AUTO_GAP_MAX: Duration = Duration::from_secs(8);
+/// Input this recent means the change on screen is likely the user's doing.
+const AUTO_ACTIVE: Duration = Duration::from_secs(2);
+
+/// Ask for a re-read because the window's pixels changed, unless the last
+/// such re-read was too recent: a window whose content changes by itself
+/// (Activity Monitor's numbers, a clock) was read by screenshot and OCR
+/// every second for as long as it was in front, the same text each time.
+/// With no key, click or scroll since, each re-read in a row waits twice as
+/// long (1, 2, 4, 8 s); any input or notification starts over.
+fn auto_read(st: &mut State, tx: &Sender<Cmd>, rewalk: bool) {
+    if crate::platform::acted_within(AUTO_ACTIVE) {
+        st.auto_reads = 0;
+    }
+    let gap = (AUTO_GAP * 2u32.saturating_pow(st.auto_reads.min(8))).min(AUTO_GAP_MAX);
+    let rewalk = rewalk || st.auto_owed.unwrap_or(false);
+    if st.auto_reads > 0 && st.auto_last.is_some_and(|t| t.elapsed() < gap) {
+        st.auto_owed = Some(rewalk);
+        return;
+    }
+    st.auto_reads += 1;
+    st.auto_last = Some(Instant::now());
+    st.auto_owed = None;
+    st.auto_sent = true;
+    let _ = tx.send(Cmd::Dirty { rewalk });
 }
 
 /// Hold the next read so it doesn't get in the way of the app it reads
@@ -790,9 +853,12 @@ fn debounce_and_scan(
             st.bundle_id
         );
     }
-    if let Some((cap, ocr, lines)) = st.mask_stats() {
+    if st.mask_reused() {
+        tlog!("mask {} reused (text and window unchanged)", st.bundle_id);
+    } else if let Some((cap, ocr, lines)) = st.mask_stats() {
+        let (why, changed) = st.mask_miss().unwrap_or(("?", 0.0));
         tlog!(
-            "mask {} capture={cap:.0}ms vision={ocr:.0}ms lines={lines}",
+            "mask {} capture={cap:.0}ms vision={ocr:.0}ms lines={lines} fresh={why} changed={changed:.4}",
             st.bundle_id
         );
     }
@@ -1024,6 +1090,22 @@ impl State {
     fn mask_stats(&self) -> Option<(f64, f64, usize)> {
         #[cfg(target_os = "macos")]
         return self.source.stats.mask;
+        #[cfg(not(target_os = "macos"))]
+        return None;
+    }
+
+    /// The last read kept the previous visibility mask (nothing changed).
+    fn mask_reused(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        return self.source.stats.mask_reused;
+        #[cfg(not(target_os = "macos"))]
+        return false;
+    }
+
+    /// Why the last read took a fresh mask, and the thumbnail change.
+    fn mask_miss(&self) -> Option<(&'static str, f64)> {
+        #[cfg(target_os = "macos")]
+        return self.source.stats.mask_miss;
         #[cfg(not(target_os = "macos"))]
         return None;
     }

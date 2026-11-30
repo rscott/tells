@@ -10,11 +10,13 @@ use slop_engine::Redacted;
 
 use crate::geometry::Rect;
 
+#[derive(Clone)]
 pub struct Line {
     pub text: Redacted,
     pub bbox: Rect,
 }
 
+#[derive(Clone)]
 pub struct Page {
     pub lines: Vec<Line>,
     /// Window frame in AX coordinates.

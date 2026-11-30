@@ -92,6 +92,36 @@ pub fn typed_within(d: std::time::Duration) -> bool {
     secs >= 0.0 && secs < d.as_secs_f64()
 }
 
+/// Did the user press a key, click or scroll within `d`? Same source as
+/// `typed_within`: when, never what.
+#[cfg(target_os = "macos")]
+pub fn acted_within(d: std::time::Duration) -> bool {
+    #[link(name = "CoreGraphics", kind = "framework")]
+    extern "C" {
+        fn CGEventSourceSecondsSinceLastEventType(state: i32, event_type: u32) -> f64;
+    }
+    // kCGEventLeftMouseDown, kCGEventRightMouseDown, kCGEventKeyDown,
+    // kCGEventScrollWheel.
+    [1u32, 3, 10, 22].iter().any(|&t| {
+        let secs = unsafe { CGEventSourceSecondsSinceLastEventType(1, t) };
+        secs >= 0.0 && secs < d.as_secs_f64()
+    })
+}
+
+/// Did the user give any input within `d`?
+#[cfg(windows)]
+pub fn acted_within(d: std::time::Duration) -> bool {
+    use windows::Win32::System::SystemInformation::GetTickCount;
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
+    let mut li = LASTINPUTINFO {
+        cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32,
+        dwTime: 0,
+    };
+    let now = unsafe { GetTickCount() };
+    unsafe { GetLastInputInfo(&mut li) }.as_bool()
+        && (now.wrapping_sub(li.dwTime) as u64) < d.as_millis() as u64
+}
+
 /// The text box being typed in, for "Check my drafts".
 #[cfg(target_os = "macos")]
 pub use slop_platform::macos::capture::DraftBox;

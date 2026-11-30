@@ -52,12 +52,15 @@ impl Line {
 
     /// Normalised box of a UTF-16 range of this line, if Vision knows it.
     pub fn range_box(&self, start: usize, len: usize) -> Option<Rect> {
-        let mut err: *mut NSError = std::ptr::null_mut();
-        let range = NSRange::new(start, len);
-        let obs: *mut VNRectangleObservation =
-            unsafe { msg_send![&*self.text, boundingBoxForRange: range, error: &mut err] };
-        let obs = unsafe { obs.as_ref() }?;
-        Some(from_cg(unsafe { obs.boundingBox() }))
+        // The observation comes back autoreleased: drain it here.
+        objc2::rc::autoreleasepool(|_| {
+            let mut err: *mut NSError = std::ptr::null_mut();
+            let range = NSRange::new(start, len);
+            let obs: *mut VNRectangleObservation =
+                unsafe { msg_send![&*self.text, boundingBoxForRange: range, error: &mut err] };
+            let obs = unsafe { obs.as_ref() }?;
+            Some(from_cg(unsafe { obs.boundingBox() }))
+        })
     }
 
     pub fn bbox(&self) -> Rect {
@@ -100,6 +103,13 @@ unsafe impl<T> Send for SendPtr<T> {}
 /// A zero-sized `window` means "the app's largest on-screen window", for
 /// apps too busy to tell us their window over accessibility (Keynote).
 pub fn read_window(pid: i32, window: Rect) -> Result<Page, &'static str> {
+    // Vision and ScreenCaptureKit hand back autoreleased objects (image
+    // buffers among them). Called from a plain thread there is no pool to
+    // drain them, so each read's ~20 MB stayed until the process exited.
+    objc2::rc::autoreleasepool(|_| read_window_in_pool(pid, window))
+}
+
+fn read_window_in_pool(pid: i32, window: Rect) -> Result<Page, &'static str> {
     let t0 = Instant::now();
     let sc_window = find_window(pid, window)?;
     let window = from_cg(unsafe { sc_window.frame() });
@@ -147,6 +157,11 @@ impl Thumb {
 
 /// Capture the app's front window at thumbnail size.
 pub fn window_thumb(pid: i32) -> Option<Thumb> {
+    // See `read_window`: drain what the capture autoreleases.
+    objc2::rc::autoreleasepool(|_| window_thumb_in_pool(pid))
+}
+
+fn window_thumb_in_pool(pid: i32) -> Option<Thumb> {
     let sc_window = find_window(pid, Rect::new(0.0, 0.0, 0.0, 0.0)).ok()?;
     let frame = from_cg(unsafe { sc_window.frame() });
     if frame.w < 1.0 || frame.h < 1.0 {
