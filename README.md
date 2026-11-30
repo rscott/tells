@@ -33,7 +33,13 @@ Download the latest build from [Releases](../../releases).
   add reasons to a flagged paragraph's card. They never flag text on their
   own.
 
-A mark is a hint, not proof.
+## Accuracy
+
+Tells isn't 100% accurate, and no AI-text detector is. It misses some
+AI-written text, especially short or heavily edited passages, and it
+sometimes flags text a person wrote, especially formal writing. A mark is a
+hint, not proof. Don't use it as the only basis for decisions about a person, such
+as grading, hiring or discipline.
 
 ## What it reads
 
