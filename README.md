@@ -91,6 +91,10 @@ extensions/         Chrome and Mac Safari extensions (shared code in shared/)
 scripts/            build scripts; corpus, training and evaluation tools
 ```
 
+The training and evaluation scripts are included for reference. The corpus
+they train on isn't: it holds private text and API-generated samples, and
+some scripts need paid API keys to rebuild it.
+
 ## Credits
 
 Rule ids and groupings are adapted from FeedHive's AI Slop Detector (MIT).
