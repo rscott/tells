@@ -98,4 +98,6 @@ See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+The code is MIT (see [LICENSE](LICENSE)). The trained model files ship with
+releases under [MODEL_LICENSE.md](MODEL_LICENSE.md). The name and icon are
+covered by [TRADEMARKS.md](TRADEMARKS.md).
