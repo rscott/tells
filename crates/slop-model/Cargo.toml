@@ -1,0 +1,20 @@
+[package]
+name = "slop-model"
+description = "Optional local slide classifier (fine-tuned MiniLM-L6) for Tells"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+candle-core = "0.11"
+candle-nn = "0.11"
+tokenizers = { version = "0.22", default-features = false, features = ["fancy-regex"] }
+serde_json = "1"
+serde = { workspace = true }
+thiserror.workspace = true
+unicode-normalization = "0.1"
+
+[features]
+# Apple Accelerate BLAS for candle's CPU matmuls (macOS only). Off by default; the
+# benchmark (scripts/bench/mac) times it next to the default build.
+accelerate = ["candle-core/accelerate", "candle-nn/accelerate"]

@@ -1,0 +1,53 @@
+:root { color-scheme: light dark; --bg: #f6f4ef; --card: #fff; --ink: #1b1b1d; --mute: #5f5d58; --line: #ecebe7; --seg: #e6e3dc; }
+@media (prefers-color-scheme: dark) { :root { --bg: #1c1c1e; --card: #2c2c2e; --ink: #f2f2f2; --mute: #a3a19b; --line: #3a3a3c; --seg: #3a3a3c; } }
+* { box-sizing: border-box; }
+body { margin: 0; padding: 12px 16px 20px; min-width: 300px; background: var(--bg); color: var(--ink); font: 15px/1.35 -apple-system, system-ui, sans-serif; }
+header { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
+header b { font-size: 18px; }
+.mark { width: 28px; height: 28px; display: block; }
+.verdict { display: flex; align-items: center; gap: 12px; }
+#headline { font-weight: 700; font-size: 17px; }
+#flagged { padding: 0 14px; }
+.item { display: flex; gap: 10px; padding: 11px 0; border-bottom: 1px solid var(--line, rgba(128,128,128,.25)); cursor: pointer; }
+.item:last-child { border-bottom: 0; }
+.item .led { width: 9px; height: 9px; border-radius: 50%; margin-top: 6px; flex: none; background: var(--c); box-shadow: 0 0 6px var(--c); }
+.item .body { flex: 1; min-width: 0; }
+.item .quote { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.item .title { display: block; font-size: 13px; font-weight: 600; margin-top: 3px; color: var(--c); }
+.item ul { margin: 3px 0 0; padding: 0; list-style: none; font-size: 12px; color: var(--mute); }
+.item li { display: flex; gap: 6px; }
+.item li span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.item .go { color: var(--mute); align-self: center; }
+.site { margin-left: auto; font-size: 13px; color: var(--mute); }
+.card { background: var(--card); border-radius: 12px; padding: 12px 14px; margin-bottom: 12px; }
+#headline { font-weight: 600; }
+.legend { display: flex; gap: 14px; font-size: 13px; color: var(--mute); margin-top: 6px; }
+.legend span::before { content: ""; display: inline-block; width: 9px; height: 9px; border-radius: 5px; margin-right: 5px; background: var(--c); }
+.list { padding: 0; }
+.row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 11px 14px; border-bottom: 1px solid var(--line); }
+.row:last-child { border-bottom: 0; }
+.title { display: block; font-size: 16px; }
+.sub { display: block; font-size: 12px; color: var(--mute); }
+input[type=checkbox] { appearance: none; width: 51px; height: 31px; border-radius: 16px; background: #c7c5bf; position: relative; flex-shrink: 0; transition: background .15s; }
+input[type=checkbox]::after { content: ""; position: absolute; top: 2px; left: 2px; width: 27px; height: 27px; border-radius: 14px; background: #fff; box-shadow: 0 2px 4px rgba(0,0,0,.2); transition: left .15s; }
+input[type=checkbox]:checked { background: #2f9e5b; }
+input[type=checkbox]:checked::after { left: 22px; }
+.caption { font-size: 13px; color: var(--mute); padding: 0 4px 6px; }
+.seg { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); background: var(--seg); border-radius: 9px; padding: 2px; }
+.seg button { border: 0; background: none; padding: 8px 0; font: 14px -apple-system, sans-serif; color: var(--ink); border-radius: 7px; min-height: 36px; }
+.seg button[aria-checked=true] { background: var(--card); font-weight: 600; box-shadow: 0 1px 3px rgba(0,0,0,.12); }
+.privacy { font-size: 12px; color: var(--mute); padding: 0 4px; }
+.seg.style { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-top: 12px; }
+.marks-cap { margin-top: 12px; }
+.marks-sub { margin-top: 8px; }
+.swatches { display: flex; gap: 10px; flex-wrap: wrap; }
+.swatches button, .swatches .custom { width: 30px; height: 30px; border-radius: 50%; border: 0; padding: 0; background: var(--c); box-shadow: 0 0 0 2px var(--card), 0 0 0 2px transparent; position: relative; }
+.swatches [aria-checked=true] { box-shadow: 0 0 0 2px var(--card), 0 0 0 4px var(--ink); }
+.swatches .custom { background: conic-gradient(#e63340, #f59e0b, #2f9e44, #0f8a7a, #2f6fdb, #6d3fc0, #d6336c, #e63340); overflow: hidden; }
+.swatches .custom input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; border: 0; padding: 0; }
+.app-setting.disabled { opacity: .45; }
+.open-app { margin-top: 12px; width: 100%; border: 0; border-radius: 9px; padding: 9px 0; font: 600 14px -apple-system, system-ui, sans-serif; color: #fff; background: #6D3FC0; cursor: pointer; }
+.open-app[hidden] { display: none; }
+button:not(:disabled), .item, label.row { cursor: pointer; }
+/* No pointer to hover with (the iPhone): a tap always opens the card. */
+@media (hover: none) { .hover-row { display: none; } }

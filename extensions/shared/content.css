@@ -1,0 +1,42 @@
+/* Underlines drawn with the CSS Custom Highlight API: no elements are
+   added to the page and nothing reflows. Every mark is one purple; the
+   line's shape shows what it is: wavy for a strong phrase, dotted for a
+   medium one, a straight line under a paragraph the model flags (dotted
+   when only possibly). No background tint behind any mark. A color picked
+   in the Tells settings replaces the purple (content.js adds a rule for
+   it); with "Bar on the left" the model's flag is a bar beside the
+   paragraph instead. */
+::highlight(tells-high) {
+  text-decoration: underline wavy #6d3fc0;
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 3px;
+}
+::highlight(tells-medium) {
+  text-decoration: underline dotted #6d3fc0;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 3px;
+}
+/* Mild phrases get no line: they are listed on the card only. */
+::highlight(tells-low) {
+  text-decoration: none;
+}
+/* The model's line under a whole paragraph: purple, solid when likely AI,
+   dotted (never wavy) when possibly. No tint behind the text. */
+::highlight(tells-model-solid) {
+  text-decoration: underline solid #6d3fc0;
+  text-decoration-thickness: 2.5px;
+  text-underline-offset: 5px;
+}
+::highlight(tells-model-dotted) {
+  text-decoration: underline dotted #6d3fc0;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 5px;
+}
+@media (prefers-color-scheme: dark) {
+  ::highlight(tells-high),
+  ::highlight(tells-medium),
+  ::highlight(tells-model-solid),
+  ::highlight(tells-model-dotted) {
+    text-decoration-color: #b990f0;
+  }
+}

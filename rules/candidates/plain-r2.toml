@@ -1,0 +1,3 @@
+# The r2 deck rules (D-01..D-05) now live in rules/default.toml; their
+# weights are in the [deck] section. Put the next candidates here.
+drop = []

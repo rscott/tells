@@ -1,0 +1,97 @@
+# Tells
+
+Tells marks text that reads as AI-written, in any app on your Mac or Windows
+PC and in Chrome and Safari. It also checks your own drafts as you type.
+Hover a mark to see why it was flagged.
+
+Everything runs on your computer. Text is checked in memory and never sent,
+logged or stored.
+
+## Install
+
+Download the latest build from [Releases](../../releases).
+
+- **Mac:** open the disk image, drag Tells to Applications and open it.
+  Grant Accessibility when asked (and Screen Recording for Google Docs).
+  Details in `packaging/README.md`.
+- **Windows 10/11:** unzip it anywhere and run `tells.exe`. It's unsigned,
+  so Windows SmartScreen may ask first (More info, then Run anyway). The
+  first run sets itself up for your user only; no admin rights needed.
+- **Chrome or Edge:** in Tells, choose Set Up Chrome Extension…, then load
+  the folder it shows with Load unpacked on the browser's extensions page.
+  Details in `extensions/chrome/README.md`.
+
+## How it works
+
+- **Model.** A small on-device classifier scores each paragraph (or slide)
+  and marks it Likely or Possibly AI. Model weights are not in this repo;
+  prebuilt downloads include them.
+- **Phrase rules.** `rules/default.toml` lists tell-tale wording ("it's worth
+  noting", "a testament to") with a short explanation for each. Rules can be
+  edited or switched off in Settings.
+- **Style signals.** Counts such as even sentence lengths and lists of three
+  add reasons to a flagged paragraph's card. They never flag text on their
+  own.
+
+A mark is a hint, not proof.
+
+## What it reads
+
+| Platform | How |
+| --- | --- |
+| macOS | Accessibility API; screenshot + on-device OCR for apps that don't expose text (e.g. Google Docs) |
+| Windows 10/11 | UI Automation; screenshot + `Windows.Media.Ocr` as the fallback |
+| Chrome / Edge | Extension in `extensions/chrome`, talking to the app through a native messaging host |
+| Safari (Mac) | Web extension in `extensions/safari-mac` |
+
+Password fields and secure input are never read. Tells doesn't watch key
+presses.
+
+## Build from source
+
+Requires Rust stable (1.80+).
+
+```sh
+cargo test --workspace                     # engine and CLI build on any OS
+echo "Let's dive in! It's a testament to synergy." | cargo run -q -p slop-cli
+```
+
+macOS (always run the signed bundle; macOS ties the Accessibility grant to
+the signature):
+
+```sh
+scripts/bundle-macos.sh && open target/Tells.app
+```
+
+It signs with your first "Apple Development" identity, else "Developer ID
+Application", else ad-hoc; set `TELLS_SIGN_ID` to choose. To sign the Mac
+Safari extension under your own Apple team, replace the team ID
+`8AW7TM7B82` in `packaging/entitlements.plist`,
+`extensions/safari-mac/TellsSafari.entitlements`,
+`extensions/safari-mac/SafariWebExtensionHandler.swift` and
+`crates/tells/src/safari_host.rs`.
+
+Windows (PowerShell; GNU or MSVC toolchain):
+
+```powershell
+scripts\bundle-windows.ps1 -Models <name> -ModelsRoot <folder> -Default <name>
+target\Tells\tells.exe
+```
+
+## Layout
+
+```
+rules/              phrase rules and style weights
+crates/slop-engine  rule engine, style signals, scoring
+crates/slop-model   on-device classifier (candle)
+crates/slop-platform  text capture and overlays (macOS, Windows)
+crates/slop-cli     `slop` command: run the engine on a file or stdin
+crates/tells        the app, Chrome native host and Safari host
+extensions/         Chrome and Mac Safari extensions (shared code in shared/)
+scripts/            build scripts; corpus, training and evaluation tools
+```
+
+## Credits
+
+Rule ids and groupings are adapted from FeedHive's AI Slop Detector (MIT).
+See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

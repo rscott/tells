@@ -1,0 +1,4 @@
+# The r1 Claude rules (C-01..C-12) now live in rules/default.toml with the
+# fitted [block] section. Put the next round of candidates here and score
+# them with scripts/eval/combine.py and scripts/eval/fit_rules.py.
+drop = []

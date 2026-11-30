@@ -1,0 +1,6 @@
+# Keep LF everywhere: the bundled rules and test fixtures are compared byte for
+# byte, and a Windows checkout with core.autocrlf would otherwise turn them CRLF.
+* text=auto eol=lf
+*.ps1 text eol=crlf
+*.safetensors binary
+*.png binary

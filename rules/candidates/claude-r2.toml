@@ -1,0 +1,7 @@
+# Round 2 (rejected): greeting-line and sign-off-line rules for the email
+# frame. They separated Claude from Enron sent mail (18.5% vs 0.2-1.1% of
+# units) but fired on 16% (greeting) and 36% (sign-off) of a modern human
+# sample (151 pre-2023 personal sent emails), more than on Claude. Modern
+# people frame emails the same way, so the frame is not a tell. Kept here as
+# a record; not bundled.
+drop = []

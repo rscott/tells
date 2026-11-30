@@ -1,0 +1,52 @@
+{
+  "manifest_version": 3,
+  "name": "Tells",
+  "version": "0.1.0",
+  "description": "Underlines AI-slop phrases on web pages, using the Tells app's rules. Text is checked locally by Tells, never sent anywhere.",
+  "icons": {
+    "16": "toolbar-16.png",
+    "48": "icon-48.png",
+    "128": "icon-128.png"
+  },
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA6ckg9JnEfXz8uGKyQwpwGTBx9LrRONMwBEPRVupb6ds02saXOmrg0P4HIw6tt5pt7V6fV7qAnIKnOg3hGUoa4lcc7xpqSwVY/bkcp2u9H5qfti5Aib8eBdt3Z240MhqRxuVbLztT7uVZxL0CNFDT6Kq1ZRmbo8EXakbFKzef4vTKrNHfLNAbHMmSXN/Ru2LzPhxL98LwGCF1GQYo+/oHtBwwc85h/v1rjFemfDyRfuySJDNI3OZoymAJp+I/hdgEgq4Jb0UoguHgtVR4rpJeCXr1h5XEI7RZn25xBAqlsxtQByGLxjtTBE1sQJ5Az+RvzWun27bo+qEW0PvaZhPiTwIDAQAB",
+  "permissions": [
+    "nativeMessaging",
+    "storage",
+    "offscreen",
+    "scripting"
+  ],
+  "host_permissions": [
+    "http://*/*",
+    "https://*/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "http://*/*",
+        "https://*/*"
+      ],
+      "exclude_matches": [
+        "https://docs.google.com/document/*",
+        "https://docs.google.com/presentation/*"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "css": [
+        "content.css"
+      ],
+      "run_at": "document_idle"
+    }
+  ],
+  "action": {
+    "default_title": "Tells",
+    "default_icon": {
+      "16": "toolbar-16.png",
+      "32": "toolbar-32.png"
+    },
+    "default_popup": "popup.html"
+  }
+}

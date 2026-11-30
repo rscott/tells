@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="popup.css">
+</head>
+<body>
+<header>
+  <img class="mark" src="icon-128.png" alt=""><b>Tells</b>
+  <span id="site" class="site"></span>
+</header>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+  <linearGradient id="hL" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4A4682"/><stop offset=".55" stop-color="#25214A"/><stop offset="1" stop-color="#14122A"/></linearGradient>
+  <linearGradient id="hD" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#605AA0"/><stop offset="1" stop-color="#2A2655"/></linearGradient>
+  <linearGradient id="vr" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FF6470"/><stop offset=".5" stop-color="#E63340"/><stop offset="1" stop-color="#A91B28"/></linearGradient>
+  <linearGradient id="vo" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFC04D"/><stop offset=".5" stop-color="#F59E0B"/><stop offset="1" stop-color="#B86E00"/></linearGradient>
+  <linearGradient id="vb" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#7DB4FF"/><stop offset=".5" stop-color="#408CF2"/><stop offset="1" stop-color="#1C5BB8"/></linearGradient>
+  <linearGradient id="mG" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#F6F7FA"/><stop offset=".45" stop-color="#A9AEBB"/><stop offset=".7" stop-color="#6B7080"/><stop offset="1" stop-color="#DCDFE6"/></linearGradient>
+  <radialGradient id="gG" cx=".4" cy=".35" r=".7"><stop offset="0" stop-color="#2E3658"/><stop offset="1" stop-color="#030409"/></radialGradient>
+  <radialGradient id="lr"><stop offset="0" stop-color="#FFE3E5"/><stop offset=".45" stop-color="#FF4A56"/><stop offset="1" stop-color="#B3111F"/></radialGradient>
+  <radialGradient id="lo"><stop offset="0" stop-color="#FFF3D6"/><stop offset=".45" stop-color="#F59E0B"/><stop offset="1" stop-color="#9A5A00"/></radialGradient>
+  <radialGradient id="lb"><stop offset="0" stop-color="#E3F0FF"/><stop offset=".45" stop-color="#408CF2"/><stop offset="1" stop-color="#14489A"/></radialGradient>
+  <radialGradient id="lx"><stop offset="0" stop-color="#4A4F66"/><stop offset="1" stop-color="#1A1C28"/></radialGradient>
+  <clipPath id="hc"><rect x="18" y="28" width="64" height="55" rx="18"/></clipPath>
+</defs></svg>
+<section class="card" id="summary">
+  <div class="verdict"><span id="robot"></span>
+    <div><div id="headline">Checking this page…</div><div class="sub" id="detail"></div></div></div>
+  <button id="open-app" class="open-app" hidden>Open Tells</button>
+</section>
+<div class="caption" id="flagged-cap" hidden>What it flagged</div>
+<section class="card list" id="flagged" hidden></section>
+<section class="card list">
+  <label class="row"><span><span class="title">Tells on this site</span><span class="sub">Marks every paragraph on the page</span></span>
+    <input type="checkbox" id="site-on" role="switch"></label>
+  <label class="row app-setting"><span><span class="title">Draft check</span><span class="sub">Chip on the box you're typing in</span></span>
+    <input type="checkbox" id="drafts" role="switch"></label>
+  <label class="row app-setting hover-row"><span><span class="title">Why card on hover</span><span class="sub">Off: click a mark to see why</span></span>
+    <input type="checkbox" id="hover-cards" role="switch"></label>
+</section>
+<div class="caption">Sensitivity</div>
+<div class="seg sens app-setting" role="radiogroup" aria-label="Sensitivity">
+  <button data-s="low" role="radio">Relaxed</button>
+  <button data-s="normal" role="radio">Normal</button>
+  <button data-s="high" role="radio">Strict</button>
+</div>
+<div class="caption marks-cap">Marks</div>
+<section class="card app-setting">
+  <div class="swatches" role="radiogroup" aria-label="Mark color">
+    <button data-c="" role="radio" aria-label="Purple" style="--c:#6D3FC0"></button>
+    <button data-c="#2f6fdb" role="radio" aria-label="Blue" style="--c:#2f6fdb"></button>
+    <button data-c="#0f8a7a" role="radio" aria-label="Teal" style="--c:#0f8a7a"></button>
+    <button data-c="#2f9e44" role="radio" aria-label="Green" style="--c:#2f9e44"></button>
+    <button data-c="#e8590c" role="radio" aria-label="Orange" style="--c:#e8590c"></button>
+    <button data-c="#d6336c" role="radio" aria-label="Pink" style="--c:#d6336c"></button>
+    <label class="custom" role="radio" aria-label="Other color"><input type="color" id="mark-custom"></label>
+  </div>
+  <div class="seg style" role="radiogroup" aria-label="Mark style">
+    <button data-m="underline" role="radio">Underline</button>
+    <button data-m="bar" role="radio">Bar on the left</button>
+  </div>
+  <span class="sub marks-sub">Solid when likely AI, dotted when possibly. Phrases are always underlined.</span>
+</section>
+<p class="privacy" id="privacy"></p>
+<script src="popup.js"></script>
+</body>
+</html>

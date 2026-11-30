@@ -1,0 +1,32 @@
+{
+  "manifest_version": 3,
+  "name": "Tells",
+  "version": "0.1.0",
+  "description": "Marks AI-typical writing on web pages. Text is checked on this Mac by the Tells app, never sent anywhere.",
+  "icons": {
+    "48": "icon-48.png",
+    "128": "icon-128.png"
+  },
+  "permissions": ["nativeMessaging", "storage"],
+  "background": {
+    "scripts": ["robot.js", "background.js"],
+    "persistent": false
+  },
+  "content_scripts": [
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "exclude_matches": [
+        "https://docs.google.com/document/*",
+        "https://docs.google.com/presentation/*"
+      ],
+      "js": ["content.js"],
+      "css": ["content.css"],
+      "run_at": "document_idle"
+    }
+  ],
+  "action": {
+    "default_title": "Tells",
+    "default_popup": "popup.html",
+    "default_icon": { "16": "toolbar-16.png", "32": "toolbar-32.png" }
+  }
+}

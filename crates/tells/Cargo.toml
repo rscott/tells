@@ -1,0 +1,60 @@
+[package]
+name = "tells"
+description = "Menu bar app that underlines AI slop in the focused text field"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "tells"
+path = "src/main.rs"
+
+[dependencies]
+slop-engine = { path = "../slop-engine" }
+serde = { workspace = true }
+serde_json = "1"
+toml_edit = "0.22"
+slop-platform = { path = "../slop-platform" }
+slop-model = { path = "../slop-model" }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# On the Mac, candle's matmuls go through Apple's Accelerate BLAS: about 3.3x
+# faster per text than candle's own CPU kernels, same scores (max diff 2.5e-5).
+slop-model = { path = "../slop-model", features = ["accelerate"] }
+# tray-icon re-exports muda as `tray_icon::menu`; we use that so both agree.
+tray-icon = "0.27"
+objc2 = "0.6"
+block2 = "0.6"
+dispatch2 = "0.3"
+objc2-foundation = "0.3"
+objc2-app-kit = "0.3"
+objc2-core-foundation = "0.3"
+# Encodes the colored menu bar robot (already in the tree via tray-icon).
+png = "0.18"
+# The pause shortcuts (Carbon hot keys: no permission needed).
+global-hotkey = "0.10"
+
+[target.'cfg(windows)'.build-dependencies]
+# Embeds packaging/icon/windows/Tells.ico in tells.exe (see build.rs).
+winresource = "0.1"
+
+[target.'cfg(windows)'.dependencies]
+tray-icon = "0.27"
+global-hotkey = "0.10"
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Gdi",
+    "Win32_Security",
+    "Win32_System_Console",
+    "Win32_System_Registry",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+    "Win32_UI_Accessibility",
+    "Win32_UI_Controls",
+    "Win32_UI_Controls_Dialogs",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+] }

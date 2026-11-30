@@ -1,0 +1,1078 @@
+# Default rules for the slop detector.
+#
+# Edit freely. Each rule takes `phrases` (case-insensitive, matched on word
+# boundaries; a straight apostrophe also matches a curly one) and/or
+# `patterns` (Rust regex syntax, case-insensitive). Severity is low, medium
+# or high. Low and medium hits only show when a paragraph's total score
+# passes the sensitivity threshold (low=1, medium=2, high=4 points each);
+# high hits always show.
+#
+# A pattern may name one capture group `hit`; then only that group is
+# underlined, so context such as a preceding sentence end can be required
+# without being highlighted.
+#
+# `block_only = true` makes a rule count only toward the whole-message score
+# (the [block] section at the end): it adds no points to its line and is
+# underlined only when the lines around it, taken together, pass the
+# sensitivity's [block] threshold.
+#
+# Rule ids, names and groupings are adapted from FeedHive's AI Slop Detector
+# (https://github.com/FeedHive/ai-slop-detector), MIT License,
+# Copyright (c) 2026 FeedHive. Additional word lists informed by Wikipedia's
+# "Signs of AI writing"; explanations here are our own.
+
+[meta]
+version = 1
+attribution = [
+  "Patterns adapted from FeedHive AI Slop Detector (MIT, (c) 2026 FeedHive)",
+  "Word lists informed by Wikipedia: Signs of AI writing",
+]
+
+[[category]]
+id = "vocabulary"
+name = "Vocabulary"
+
+[[category]]
+id = "stock-phrases"
+name = "Stock phrases"
+
+[[category]]
+id = "sentence-patterns"
+name = "Sentence patterns"
+
+[[category]]
+id = "formatting"
+name = "Formatting and punctuation"
+
+[[category]]
+id = "chatbot-residue"
+name = "Chatbot residue"
+
+[[category]]
+id = "social"
+name = "Social media templates"
+
+[[category]]
+id = "claude-style"
+name = "Claude style"
+
+# ---------------------------------------------------------------- vocabulary
+
+[[rule]]
+id = "V-01"
+category = "vocabulary"
+name = "Delve and friends"
+severity = "medium"
+why = "\"Delve\", \"deep dive\" and \"unpack\" are classic AI tells. Say what you'll actually show."
+patterns = ['\bdelv(?:e|es|ed|ing)\b', '\bdeep[- ]dives?\b', '\bdiv(?:e|es|ing)\s+(?:deep\s+)?into\b', '\bunpack(?:s|ed|ing)?\b']
+
+[[rule]]
+id = "V-02"
+category = "vocabulary"
+name = "Tapestry words"
+severity = "medium"
+why = "Abstract nouns like tapestry, landscape and realm stand in for a specific subject."
+phrases = ["tapestry", "rich tapestry", "ever-evolving landscape", "ever-changing landscape", "evolving landscape", "the landscape of", "in the realm of", "the realm of", "ecosystem of", "the fabric of"]
+
+[[rule]]
+id = "V-03"
+category = "vocabulary"
+name = "Testament and beacon"
+severity = "medium"
+why = "Grand framing (\"a testament to\") instead of saying what happened."
+phrases = ["testament to", "a beacon of", "beacon of hope", "embodiment of", "hallmark of", "stands as a testament"]
+
+[[rule]]
+id = "V-04"
+category = "vocabulary"
+name = "Pivotal and crucial"
+severity = "low"
+why = "Importance words used as decoration. Show the impact instead."
+phrases = ["pivotal", "crucial", "paramount", "vital role", "critical role", "plays a vital", "plays a crucial"]
+
+[[rule]]
+id = "V-05"
+category = "vocabulary"
+name = "Showcase verbs"
+severity = "low"
+why = "Commentary verbs (underscore, showcase) tell the reader what to think about a fact."
+patterns = ['\bunderscor(?:e|es|ed|ing)\b', '\bshowcas(?:e|es|ed|ing)\b', '\bhighlighting\s+the\b', '\bhighlights\s+the\s+(?:importance|need|value|power)\b', '\bspotlight(?:s|ing)?\s+the\b', '\bemphasiz(?:es|ing)\s+the\s+importance\b']
+
+[[rule]]
+id = "V-06"
+category = "vocabulary"
+name = "Foster and cultivate"
+severity = "low"
+why = "Gardening verbs for abstract things (\"foster a culture\"). Say what people actually do."
+patterns = ['\bfoster(?:s|ed|ing)?\b', '\bcultivat(?:e|es|ed|ing)\s+(?:a|an|the)\b', '\bnurtur(?:e|es|ed|ing)\s+(?:a|an|the)\b']
+
+[[rule]]
+id = "V-07"
+category = "vocabulary"
+name = "Leverage and utilize"
+severity = "low"
+why = "Inflated verbs where \"use\" works."
+# Verb use only: "net leverage" and "leveraged buyout" are finance terms.
+patterns = ['\bleverag(?:e|es|ed|ing)\s+(?:the|our|your|their|its|this|these|those|existing|a|an|ai|data|it|them)\b', '\butiliz(?:e|es|ed|ing)\b', '\bharness(?:es|ed|ing)?\s+(?:the|your|its|our)\b', '\bcapitaliz(?:e|es|ed|ing)\s+on\b']
+
+[[rule]]
+id = "V-08"
+category = "vocabulary"
+name = "Elevate and enhance"
+severity = "low"
+why = "Marketing verbs that promise improvement without naming it."
+patterns = ['\belevat(?:e|es|ed|ing)\s+(?:your|the|our|their)\b', '\bempower(?:s|ed|ing)?\b', '\bsupercharg(?:e|es|ed|ing)\b', '\bunlock(?:s|ed|ing)?\s+(?:the|your|new)\b', '\bamplif(?:y|ies|ied|ying)\s+(?:your|the)\b']
+
+[[rule]]
+id = "V-09"
+category = "vocabulary"
+name = "Seamless and robust"
+severity = "low"
+why = "Generic praise adjectives. Name the property instead."
+phrases = ["seamless", "seamlessly", "cutting-edge", "state-of-the-art", "best-in-class", "world-class", "robust solution"]
+
+[[rule]]
+id = "V-10"
+category = "vocabulary"
+name = "Intricate and multifaceted"
+severity = "low"
+why = "Complexity words used as filler."
+phrases = ["intricate", "intricacies", "multifaceted", "interplay", "nuanced understanding"]
+
+[[rule]]
+id = "V-11"
+category = "vocabulary"
+name = "Meticulous"
+severity = "low"
+why = "Craft words that claim care instead of showing it."
+phrases = ["meticulous", "meticulously", "painstakingly", "carefully crafted", "thoughtfully crafted", "expertly crafted"]
+
+[[rule]]
+id = "V-12"
+category = "vocabulary"
+name = "Vibrant and bustling"
+severity = "low"
+why = "Travel-brochure adjectives."
+phrases = ["vibrant", "bustling", "thriving community", "vibrant community"]
+
+[[rule]]
+id = "V-13"
+category = "vocabulary"
+name = "Journey and embark"
+severity = "low"
+why = "Voyage words for ordinary processes."
+patterns = ['\bembark(?:s|ed|ing)?\s+on\b', '\byour\s+\w+\s+journey\b', '\bjourney\s+(?:of|towards?)\b', '\bnavigat(?:e|es|ing)\s+the\s+(?:world|landscape|complexities|challenges|intricacies)\b']
+
+[[rule]]
+id = "V-14"
+category = "vocabulary"
+name = "Game changer"
+severity = "medium"
+why = "Hype words that claim a revolution."
+phrases = ["game changer", "game-changer", "game-changing", "revolutionary", "revolutionize", "groundbreaking", "transformative", "paradigm shift"]
+
+[[rule]]
+id = "V-15"
+category = "vocabulary"
+name = "Transition adverbs"
+severity = "low"
+why = "Essay-style connectors opening a sentence."
+patterns = ['(?m)(?:^|[.!?]\s+)(?P<hit>(?:additionally|furthermore|moreover|notably|importantly),)']
+
+[[rule]]
+id = "V-16"
+category = "vocabulary"
+name = "Empty intensifiers"
+severity = "low"
+why = "Intensifiers that add emphasis but no information."
+phrases = ["truly", "incredibly", "profoundly", "remarkably", "fundamentally"]
+
+[[rule]]
+id = "V-18"
+category = "vocabulary"
+name = "Align and resonate"
+severity = "low"
+why = "Vague fit words. Say who wants what."
+patterns = ['\bresonat(?:e|es|ed|ing)\s+with\b', '\baligns?\s+with\s+(?:your|our|the)\s+(?:goals|values|vision|mission)\b']
+
+[[rule]]
+id = "V-19"
+category = "vocabulary"
+name = "Key as an adjective"
+severity = "low"
+why = "\"Key\" as a stock adjective."
+phrases = ["key takeaway", "key takeaways", "key insight", "key insights"]
+
+[[rule]]
+id = "V-20"
+category = "vocabulary"
+name = "Era words"
+severity = "medium"
+why = "Throat-clearing about the times we live in."
+phrases = ["in today's fast-paced", "in today's digital", "in today's world", "in the digital age", "in an era of", "in an era where", "now more than ever", "in today's ever-changing"]
+
+[[rule]]
+id = "V-21"
+category = "vocabulary"
+name = "Load-bearing"
+severity = "high"
+why = "Metaphorical \"load-bearing\" is a current AI favorite. Say what actually depends on it."
+patterns = [
+  '\bload(?:ing)?[\s\-‐‑]?bear(?:ing|ers?)\b',
+  '\bbearing\s+the\s+load\b',
+  '\bcarr(?:y|ies|ying|ied)\s+(?:a\s+lot\s+of\s+|most\s+of\s+|all\s+of\s+)?the\s+weight\b',
+]
+# Literal construction: "load-bearing wall", "load bearing capacity".
+exclude = ['^\w+[\s\-‐‑]?bear(?:ing|ers?)\s+(?:walls?|beams?|columns?|structures?|capacity|members?|partitions?|brackets?|joists?|posts?|elements?|studs?|frames?)\b']
+
+[[rule]]
+id = "V-25"
+category = "vocabulary"
+name = "Borrowed engineering jargon"
+severity = "medium"
+why = "Engineering slang used as decoration (\"blast radius\", \"footgun\", \"the spine of\"). Say the plain thing."
+phrases = ["blast radius", "footgun", "foot-gun", "foot gun", "yak shaving", "yak-shaving", "belt and suspenders", "belt-and-suspenders", "smoking gun"]
+patterns = [
+  '\bthe\s+spine\s+of\b',
+  # Metaphorical "substrate for ..." (not an enzyme's substrate).
+  '\b(?:the|a|our|its|their)\s+substrate\s+(?:for|that|underneath|beneath|everything)\b',
+  '\b(?:clean|natural|right|obvious|good|clear)\s+seams?\b',
+  # "gate it behind a flag" / "gated on review" (not "close the gate behind you").
+  '\bgat(?:e|es|ed|ing)\s+(?:it|this|that|them)\s+(?:behind|on)\b',
+  '\bgated\s+(?:behind|on)\b',
+]
+
+[[rule]]
+id = "V-22"
+category = "vocabulary"
+name = "Genuinely"
+severity = "medium"
+why = "\"Genuinely\" as an intensifier is a favorite LLM sincerity marker. Cut it."
+phrases = ["genuinely"]
+
+[[rule]]
+id = "V-23"
+category = "vocabulary"
+name = "Quietly dramatic"
+severity = "medium"
+why = "\"Quietly\" used for drama (\"quietly reshaping...\"). Say what changed."
+patterns = ['\bquietly\s+(?:becom|reshap|transform|revolution|redefin|rewrit|power|chang|disrupt|shap)\w*']
+
+[[rule]]
+id = "V-24"
+category = "vocabulary"
+name = "Therapy-speak verbs"
+severity = "medium"
+why = "\"Lean into\", \"sit with\", \"double down\": stock coaching phrases. Say the action."
+patterns = [
+  '\blean(?:s|ed|ing)?\s+into\b',
+  '\bdoubl(?:e|es|ed|ing)\s+down\b',
+  '\bsit(?:s|ting)?\s+with\s+(?:that|this|it)\b',
+  '\bsit(?:s|ting)?\s+with\s+the\s+(?:discomfort|tension|uncertainty|question|feeling|ambiguity)\b',
+]
+
+# ------------------------------------------------------------- stock phrases
+
+[[rule]]
+id = "P-01"
+category = "stock-phrases"
+name = "Worth noting"
+severity = "medium"
+why = "Announces that something matters instead of just saying it."
+phrases = ["it's worth noting", "it is worth noting", "it's important to note", "it is important to note", "it should be noted", "worth mentioning", "it's worth mentioning"]
+
+[[rule]]
+id = "P-02"
+category = "stock-phrases"
+name = "At its core"
+severity = "medium"
+why = "Filler that signals a summary is coming."
+phrases = ["at its core", "at the end of the day", "when all is said and done"]
+
+[[rule]]
+id = "P-03"
+category = "stock-phrases"
+name = "When it comes to"
+severity = "low"
+why = "A wordy lead-in. Start with the subject."
+phrases = ["when it comes to", "in the world of"]
+
+[[rule]]
+id = "P-04"
+category = "stock-phrases"
+name = "Let's dive in"
+severity = "medium"
+why = "Hype intro before the content."
+phrases = ["let's dive in", "let's dive right in", "buckle up", "without further ado", "let's get started"]
+
+[[rule]]
+id = "P-05"
+category = "stock-phrases"
+name = "Plays a role"
+severity = "low"
+why = "Vague causation. Say what it does and by how much."
+patterns = ['\bplay(?:s|ed|ing)?\s+an?\s+(?:\w+\s+)?role\s+in\b']
+
+[[rule]]
+id = "P-06"
+category = "stock-phrases"
+name = "Serves as"
+severity = "low"
+why = "\"Serves as\" or \"stands as\" where \"is\" works."
+patterns = ['\b(?:serves|stands)\s+as\s+(?:a|an|the)\b']
+
+[[rule]]
+id = "P-07"
+category = "stock-phrases"
+name = "Navigate the complexities"
+severity = "medium"
+why = "Promises to help with complexity without naming any."
+phrases = ["navigate the complexities", "the ins and outs of", "navigating the complexities"]
+
+[[rule]]
+id = "P-08"
+category = "stock-phrases"
+name = "Whether you're X or Y"
+severity = "medium"
+why = "Audience-widening opener that speaks to no one in particular."
+patterns = ['\bwhether\s+you[\x27’]re\s+an?\s+[\w -]{1,40}?\s+or\s+an?\b']
+
+[[rule]]
+id = "P-09"
+category = "stock-phrases"
+name = "Look no further"
+severity = "high"
+why = "Ad copy cliché."
+phrases = ["look no further", "you've come to the right place", "your ultimate guide", "the ultimate guide"]
+
+[[rule]]
+id = "P-10"
+category = "stock-phrases"
+name = "Unlock the power"
+severity = "medium"
+why = "Promises potential instead of describing a result."
+phrases = ["unlock the power of", "unlock the full potential", "harness the power of", "harness the potential", "take it to the next level", "to the next level"]
+
+[[rule]]
+id = "P-11"
+category = "stock-phrases"
+name = "Here's the thing"
+severity = "medium"
+why = "Fake-candid setup before an ordinary point."
+phrases = ["here's the thing", "here's the deal", "let me be clear", "i'll be honest", "i'll be straight with you"]
+
+[[rule]]
+id = "P-12"
+category = "stock-phrases"
+name = "The truth is"
+severity = "medium"
+why = "Dramatic framing for a plain claim."
+phrases = ["the truth is", "the reality is", "the uncomfortable truth", "the hard truth"]
+
+[[rule]]
+id = "P-13"
+category = "stock-phrases"
+name = "Sign-off clichés"
+severity = "medium"
+why = "Chat-style sign-offs left in finished writing."
+phrases = ["i hope this helps", "hope this helps", "happy writing", "feel free to reach out", "let me know if you have any questions"]
+
+[[rule]]
+id = "P-14"
+category = "stock-phrases"
+name = "Summary openers"
+severity = "medium"
+why = "Essay-style wrap-up words."
+patterns = ['(?m)(?:^|[.!?]\s+)(?P<hit>(?:in\s+conclusion|in\s+summary|to\s+sum\s+up|all\s+in\s+all),?)']
+
+[[rule]]
+id = "P-15"
+category = "stock-phrases"
+name = "Vague future"
+severity = "medium"
+why = "Empty optimism about the future."
+phrases = ["the future is bright", "the possibilities are endless", "only time will tell", "the sky's the limit"]
+
+[[rule]]
+id = "P-16"
+category = "stock-phrases"
+name = "The kicker"
+severity = "medium"
+why = "Hype reveal before a point. Just make the point."
+phrases = ["here's the kicker", "here is the kicker", "and here's the thing", "here's the catch"]
+
+[[rule]]
+id = "P-17"
+category = "stock-phrases"
+name = "The real unlock"
+severity = "medium"
+why = "\"The real unlock\" / \"north star\": borrowed strategy jargon."
+phrases = ["the real unlock", "the unlock here", "the key unlock", "north star"]
+
+[[rule]]
+id = "P-18"
+category = "stock-phrases"
+name = "It's giving"
+severity = "medium"
+why = "Borrowed slang that models overuse to sound casual."
+patterns = ['\bit[\x27’]s\s+giving\b']
+# "it's giving me a headache" is ordinary English.
+exclude = ['^it.s\s+giving\s+(?:me|you|us|them|him|her|it|a|an|the|out|up|away|back)\b']
+
+[[rule]]
+id = "P-19"
+category = "stock-phrases"
+name = "Honestly? opener"
+severity = "medium"
+why = "\"Honestly?\" as a dramatic sentence opener."
+patterns = ['(?m)(?:^|[.!?]\s+)(?P<hit>honestly\?)']
+
+# --------------------------------------------------------- sentence patterns
+
+[[rule]]
+id = "S-01"
+category = "sentence-patterns"
+name = "Not X, it's Y"
+severity = "medium"
+why = "The \"it's not X, it's Y\" reframe is one of the most common AI sentence shapes."
+patterns = [
+  '\b(?:it|this|that)[\x27’]?s\s+not\s+(?:just\s+)?(?:about\s+)?[^.;!?\n]{1,60}?[.,;:—–-]\s*(?:it|this|that)[\x27’]?s\s+(?:about\s+)?\w',
+  '\b(?:it|this|that)\s+(?:isn[\x27’]t|is\s+not)\s+(?:just\s+)?(?:about\s+)?[^.;!?\n]{1,60}?[.,;:—–-]\s*(?:it|this|that)[\x27’]?s\s+(?:about\s+)?\w',
+]
+
+[[rule]]
+id = "S-02"
+category = "sentence-patterns"
+name = "Not just X, but also Y"
+severity = "medium"
+why = "Inflates a point by pretending a lesser version was expected."
+patterns = ['\bnot\s+(?:just|only|merely)\s+[^.;!?\n]{1,60}?,?\s+but\s+(?:also\s+)?']
+
+[[rule]]
+id = "S-03"
+category = "sentence-patterns"
+name = "The question isn't X"
+severity = "medium"
+why = "Sets up a fake question to knock down."
+patterns = ['\bthe\s+(?:question|problem|issue|point|goal)\s+(?:isn[\x27’]t|is\s+not)\b']
+
+[[rule]]
+id = "S-06"
+category = "sentence-patterns"
+name = "The obvious question"
+severity = "medium"
+why = "Puts a question in the reader's mouth."
+phrases = ["you might be wondering", "you may be wondering", "the obvious question is", "you're probably wondering"]
+
+[[rule]]
+id = "S-08"
+category = "sentence-patterns"
+name = "Faux insight"
+severity = "medium"
+why = "Claims secret knowledge before an ordinary point."
+phrases = ["what nobody tells you", "what no one tells you", "the part most people miss", "what most people get wrong", "here's what most people get wrong", "most people don't realize"]
+
+[[rule]]
+id = "S-09"
+category = "sentence-patterns"
+name = "This is where it gets interesting"
+severity = "medium"
+why = "A drumroll instead of the interesting part."
+phrases = ["this is where it gets interesting", "here's where it gets interesting", "this changes everything", "that's where things get"]
+
+[[rule]]
+id = "S-10"
+category = "sentence-patterns"
+name = "The best part"
+severity = "low"
+why = "Teaser framing before a plain fact."
+patterns = ['\bthe\s+(?:best|useful|exciting|cool|interesting)\s+part\s+(?:is|was)?\s*[:?]?']
+
+[[rule]]
+id = "S-12"
+category = "sentence-patterns"
+name = "Trailing -ing analysis"
+severity = "medium"
+why = "A sentence ends by telling you what it means (\", highlighting the importance of...\")."
+patterns = [',\s+(?:highlighting|underscoring|showcasing|emphasizing|reflecting|demonstrating|signaling|illustrating|reinforcing|cementing|solidifying)\s+(?:the|its|their|a|an|how)\b']
+
+[[rule]]
+id = "S-13"
+category = "sentence-patterns"
+name = "Rule of three"
+severity = "low"
+why = "Reflexive three-adjective lists (\"fast, simple, and powerful\")."
+patterns = ['\b\w+(?:ly)?,\s+\w+,\s+and\s+(?:powerful|seamless|efficient|intuitive|scalable|effective|engaging|impactful|innovative|reliable|secure|simple|easy)\b']
+
+[[rule]]
+id = "S-16"
+category = "sentence-patterns"
+name = "Fake-strong verbs"
+severity = "low"
+why = "\"Boasts\" where \"has\" works."
+patterns = ['\bboast(?:s|ed|ing)\s+(?:a|an|the|over|more)\b']
+
+[[rule]]
+id = "S-17"
+category = "sentence-patterns"
+name = "Imagine a world"
+severity = "medium"
+why = "Sales-pitch hypotheticals."
+phrases = ["imagine a world where", "picture this", "what if i told you"]
+
+[[rule]]
+id = "S-18"
+category = "sentence-patterns"
+name = "Hedge stacking"
+severity = "low"
+why = "Two hedges where one (or none) will do."
+phrases = ["may potentially", "could potentially", "might potentially", "could possibly", "may possibly", "might help to"]
+
+[[rule]]
+id = "S-19"
+category = "sentence-patterns"
+name = "Both-sides filler"
+severity = "low"
+why = "Generic balance with no position."
+patterns = ['\bwhile\s+[^,.\n]{3,60},\s+it[\x27’]s\s+(?:important|essential|crucial|vital)\s+to\b']
+
+[[rule]]
+id = "S-20"
+category = "sentence-patterns"
+name = "From X to Y range"
+severity = "low"
+why = "\"From startups to enterprises\": a range that means \"everyone\"."
+patterns = ['(?m)(?:^|[.!?]\s+)(?P<hit>from\s+\w+(?:\s+\w+)?\s+to\s+\w+(?:\s+\w+)?,)']
+
+[[rule]]
+id = "S-22"
+category = "sentence-patterns"
+name = "Rhetorical self-correction"
+severity = "low"
+why = "Staged correction for rhythm."
+patterns = ['[.!?]\s+(?P<hit>or\s+rather,?)\s', "\\bactually, let me rephrase\\b"]
+
+[[rule]]
+id = "S-23"
+category = "sentence-patterns"
+name = "Not because X, but because Y"
+severity = "medium"
+why = "Contrast framing that sets up a reveal. State the reason."
+patterns = ['\bnot\s+because\b[^.!?\n]{1,80}?,?\s+but\s+because\b']
+
+# ---------------------------------------------------------------- formatting
+
+[[rule]]
+id = "F-01"
+category = "formatting"
+name = "Em dash"
+severity = "low"
+why = "Heavy em dash use is a common AI rhythm habit. One is fine; several in a paragraph is a pattern."
+patterns = ['—']
+
+[[rule]]
+id = "F-03"
+category = "formatting"
+name = "Emoji as bullets"
+severity = "medium"
+why = "Emoji used as list markers or decoration."
+patterns = ['(?m)^\s*(?:✅|🚀|💡|👉|🔥|✨|📌|🎯|⚡|📈)']
+
+[[rule]]
+id = "F-09"
+category = "formatting"
+name = "Unicode bold letters"
+severity = "medium"
+why = "Math-alphabet \"bold\" letters break search and screen readers."
+patterns = ['[\x{1D400}-\x{1D7FF}]{3,}']
+
+[[rule]]
+id = "F-10"
+category = "formatting"
+name = "Pipe separator"
+severity = "high"
+why = "A title or label split by a pipe (\"Project Kickoff | Monday, January 12\", \"Jordan Lee | FP&A\") is a layout habit of generated slides. People usually write a dash, a colon or two lines."
+# Slide text only (a deck app or a web deck, the same signal that picks the
+# slide model): on web pages a pipe between menu links or post details
+# ("21 points | 5 comments") is ordinary.
+slides_only = true
+# Two or three text segments joined by " | ". The line may not start or end
+# with a pipe (table rows), each segment needs a letter pair (so "Company | 3"
+# page footers stay out), a pipe inside parentheses is maths ("p(a | b)"),
+# and lines with code characters (= ; { } $ ` < > \) are left alone.
+# A pipe stuck to the first word is an accent bar that OCR read as "|"
+# ("|Initech Portal | Prepared by"), not a table edge.
+# Only the pipe and the word after it are underlined.
+patterns = ['^(?:\|(?:[^\s|]))?(?:[^|()\n=;{}$`<>\\]|\([^()|\n]*\))*?\pL\pL(?:(?:[^|()\n=;{}$`<>\\]|\([^()|\n]*\))*?(?:[^\s|()]|\([^()|\n]*\)))?\s+(?P<hit>\|\s+(?:[^|()\n=;{}$`<>\\]|\([^()|\n]*\))*?\pL\pL[^\s|()]*)(?:[^|()\n=;{}$`<>\\]|\([^()|\n]*\))*(?:\s+\|\s+(?:[^|()\n=;{}$`<>\\]|\([^()|\n]*\))*?\pL\pL(?:[^|()\n=;{}$`<>\\]|\([^()|\n]*\))*)?$']
+# Shell pipelines ("ps aux | grep tells") and command-line flags.
+exclude = ['^\|\s*(?-i:grep|egrep|fgrep|rg|ag|sort|head|tail|awk|gawk|sed|xargs|wc|less|more|tee|cut|uniq|jq|yq|tr|sh|bash|zsh|fish|python3?|node|ruby|perl|cat|findstr|column|nl|base64|gzip|pbcopy|clip|iconv|fzf|bat)\b', '^\|\s*(?:(?:select|where|foreach|sort|measure|group)-object|(?:out|format)-\w+)\b', '\s--?[a-z][\w-]*\b']
+
+# ----------------------------------------------------------- chatbot residue
+
+[[rule]]
+id = "B-01"
+category = "chatbot-residue"
+name = "Assistant openers"
+severity = "high"
+why = "Chatbot reply openers left in the text."
+patterns = ['(?m)^\s*(?:certainly|absolutely|great question|of course|sure thing)[!.,]']
+
+[[rule]]
+id = "B-02"
+category = "chatbot-residue"
+name = "Sycophancy"
+severity = "high"
+why = "Flattery typical of chatbot replies."
+phrases = ["you're absolutely right", "what a great idea", "great question", "excellent question", "what a fantastic"]
+
+[[rule]]
+id = "B-03"
+category = "chatbot-residue"
+name = "Offer to do more"
+severity = "high"
+why = "The assistant offering another draft. Remove before sending."
+phrases = ["would you like me to", "let me know if you'd like", "i can also help", "if you'd like, i can", "shall i"]
+
+[[rule]]
+id = "B-04"
+category = "chatbot-residue"
+name = "Here is a..."
+severity = "high"
+why = "Chatbot lead-in left in the final text."
+patterns = ['\bhere(?:[\x27’]s| is)\s+(?:a|an|the|your)\s+(?:\w+\s+){0,4}(?:version|draft|rewrite|summary|post|email|response)\b[^\n]*:']
+
+[[rule]]
+id = "B-05"
+category = "chatbot-residue"
+name = "Placeholder text"
+severity = "high"
+why = "Unfilled template placeholder."
+patterns = ['\[(?:your|insert|company|name|recipient|date|product)[^\]\n]{0,40}\]', '\bXX%']
+
+[[rule]]
+id = "B-06"
+category = "chatbot-residue"
+name = "AI disclaimers"
+severity = "high"
+why = "Model disclaimer left in the text."
+phrases = ["as an ai", "as a language model", "as an ai language model", "my knowledge cutoff", "i don't have personal opinions"]
+
+[[rule]]
+id = "B-07"
+category = "chatbot-residue"
+name = "Source hedging"
+severity = "medium"
+why = "Hedges about missing sources, typical of model output."
+phrases = ["based on available information", "specific details are limited", "not widely available", "as of my last update"]
+
+[[rule]]
+id = "B-08"
+category = "chatbot-residue"
+name = "Citation debris"
+severity = "high"
+why = "Leftover citation markers from a chatbot."
+patterns = ['contentReference\[', 'oaicite', '\bturn\d+(?:search|news|view)\d+\b', ':contentReference']
+
+# -------------------------------------------------------------------- social
+
+[[rule]]
+id = "L-02"
+category = "social"
+name = "Hook formulas"
+severity = "medium"
+why = "Formulaic social media hooks."
+phrases = ["unpopular opinion:", "hot take:", "best thing that ever happened to me"]
+
+[[rule]]
+id = "L-03"
+category = "social"
+name = "Thrilled to announce"
+severity = "medium"
+why = "Stock announcement opener."
+patterns = ['\bi[\x27’]m\s+(?:so\s+)?(?:thrilled|excited|humbled|honored|delighted)\s+to\s+(?:announce|share)\b', '\bproud\s+to\s+(?:announce|share)\b']
+
+[[rule]]
+id = "L-04"
+category = "social"
+name = "Read that again"
+severity = "medium"
+why = "Engagement-bait emphasis."
+phrases = ["read that again", "let that sink in", "i'll say it louder"]
+
+[[rule]]
+id = "L-05"
+category = "social"
+name = "Agree? Thoughts?"
+severity = "medium"
+why = "Engagement-bait closer."
+patterns = ['(?m)^\s*(?:agree|thoughts|what do you think)\?\s*\S{0,4}\s*$']
+
+[[rule]]
+id = "L-07"
+category = "social"
+name = "Humblebrag setup"
+severity = "medium"
+why = "Fake-reluctant setup."
+phrases = ["i don't usually post this", "i don't usually share", "this might be controversial, but"]
+
+[[rule]]
+id = "L-10"
+category = "social"
+name = "That's the post"
+severity = "medium"
+why = "Self-aware closer."
+phrases = ["that's it. that's the post", "that's it. that's the tweet"]
+
+[[rule]]
+id = "L-12"
+category = "social"
+name = "No fluff"
+severity = "medium"
+why = "Announces quality instead of delivering it."
+phrases = ["no fluff", "just value", "straight to the point", "real talk"]
+
+[[rule]]
+id = "L-13"
+category = "social"
+name = "Comment slop"
+severity = "medium"
+why = "Generic reply comments."
+phrases = ["great insights", "thanks for sharing", "this is gold", "so true!"]
+
+# -------------------------------------------------------------- claude style
+#
+# Mined from Claude replies and the human texts they mirror (run r1, see
+# scripts/corpus and scripts/eval). Each is weak alone, so they are
+# block_only: they count toward the whole-message score in [block] and are
+# only underlined when that message as a whole is flagged.
+
+[[rule]]
+id = "C-01"
+category = "claude-style"
+name = "Label: line"
+block_only = true
+severity = "low"
+why = "Lines that open with a short label and a colon (\"Risk: ...\", \"Next step: ...\") turn prose into a form. Claude does this far more than people do."
+# A sentence after the colon, not a value: a function word within its first
+# eight words and at least three words after that. "Results: ablation" and
+# "Location: Elm Park, Springfield" don't count.
+patterns = ['^\s*(?P<hit>(?-i:[A-Z][A-Za-z&/\x27 -]{1,28}):)\s+(?:\S+\s+){0,7}?(?:is|are|was|were|will|would|we|they|it|to|the|a|an|this|that|our|you|can|should|if|when)\s+(?:\S+\s+){2}\S']
+exclude = ['^(?:subject|re|fw|fwd|to|from|cc|bcc|date|sent|edit|update|ps|p\.s|note|q|a|hi|hey|dear)\s*:']
+
+[[rule]]
+id = "C-02"
+category = "claude-style"
+name = "Roughly + number"
+block_only = true
+severity = "medium"
+why = "\"Roughly 40%\": a precise figure dressed as an estimate. Claude pairs \"roughly\" with a number much more often than people do."
+patterns = ['\broughly\s+(?:\$|~)?\d[\d,.]*(?:\s?(?:%|percent|[kmb]\b))?']
+
+[[rule]]
+id = "C-03"
+category = "claude-style"
+name = "Heads up opener"
+block_only = true
+severity = "low"
+why = "\"Heads up:\" or \"Quick heads up\" as an opener is a favorite Claude way into a work message."
+patterns = ['(?:^|[.!?]\s+)(?P<hit>(?:quick\s+|just\s+a\s+(?:quick\s+)?)?heads[- ]up\b)']
+
+[[rule]]
+id = "C-04"
+category = "claude-style"
+name = "Happy to walk through"
+block_only = true
+severity = "medium"
+why = "A closing offer like \"happy to walk you through it\" or \"happy to jump on a call\" ends many Claude work messages."
+patterns = ['\bhappy\s+to\s+(?:walk|jump|hop|chat|dig|go\s+over|talk\s+(?:it\s+)?through|set\s+up|put\s+together|loop|sync|pull\s+together)\b']
+
+[[rule]]
+id = "C-05"
+category = "claude-style"
+name = "Curious what you think"
+block_only = true
+severity = "medium"
+why = "\"Curious what others think\" or \"curious how you'd approach it\" is a stock Claude closer."
+patterns = ['\bcurious\s+(?:what|how|whether|if|to\s+hear)\b[^.?!\n]{0,40}?\b(?:think|thoughts|take|see|feel|approach|handle|landed)\b']
+
+[[rule]]
+id = "C-06"
+category = "claude-style"
+name = "X matters."
+block_only = true
+severity = "low"
+why = "A two- or three-word verdict sentence (\"Timing matters.\", \"That matters.\") is a Claude rhythm move."
+patterns = ['(?:^|[.!?]\s+)(?P<hit>(?:\w+\s+){0,2}\w+\s+matters?\.)', '\bthe\s+(?:part|thing|piece|bit|number)\s+that\s+(?:actually\s+|really\s+)?matters\b']
+
+[[rule]]
+id = "C-07"
+category = "claude-style"
+name = "Rather than"
+block_only = true
+severity = "low"
+why = "\"Rather than\" contrasts show up in Claude prose several times as often as in people's writing."
+phrases = ["rather than"]
+
+
+[[rule]]
+id = "C-09"
+category = "claude-style"
+name = "Quick thought"
+block_only = true
+severity = "low"
+why = "\"Quick thought\", \"quick flag\", \"quick gut check\": Claude's soft openers for a Slack message."
+patterns = ['\bquick\s+(?:thought|flag|sanity\s+check|gut\s+check)\b']
+
+[[rule]]
+id = "C-10"
+category = "claude-style"
+name = "The short version"
+block_only = true
+severity = "low"
+why = "\"The short version\", \"bottom line\", \"net-net\": a summary label before the point."
+patterns = ['\b(?:the\s+)?short\s+version\b', '\bbottom\s+line\b', '\bnet[- ]net\b', '\bthe\s+upshot\b']
+
+[[rule]]
+id = "C-11"
+category = "claude-style"
+name = "Worth flagging"
+block_only = true
+severity = "medium"
+why = "\"Worth flagging\", \"worth calling out\", \"worth pressure-testing\": Claude's polite way to raise a point."
+patterns = ['\bworth\s+(?:flagging|calling\s+out|a\s+conversation|revisiting|pressure[- ]testing|knowing|keeping\s+in\s+mind)\b']
+
+[[rule]]
+id = "C-12"
+category = "claude-style"
+name = "Across the board"
+block_only = true
+severity = "low"
+why = "\"Across teams\", \"across regions\", \"across the board\": broad scope words Claude reaches for."
+patterns = ['\bacross\s+(?:the\s+)?(?:board|teams|regions|accounts|functions|channels|markets|org|organization|portfolio)\b']
+
+# Plain-style deck tells (run r2): Claude told to write plainly still leaves
+# a shape. These count only toward the whole-deck score in [deck]; per line
+# they add nothing.
+
+[[rule]]
+id = "D-01"
+category = "claude-style"
+name = "Spaced pipe subtitle"
+block_only = true
+why = "A title or subtitle split by a pipe with double spaces (\"Review session  |  What we learned\") is a layout habit of generated decks."
+patterns = ['\S {2,}\| {2,}\S']
+
+[[rule]]
+id = "D-02"
+category = "claude-style"
+name = "Gloss line"
+block_only = true
+why = "A line that defines a term with an equals sign (\"In the draft = the client's requirements draft, Nov 2026\")."
+patterns = ['^\s*(?P<hit>(?-i:[A-Z])[^=\n]{1,60}?\s=\s)(?:[A-Za-z\x27’-]+[\s,]+){2}[A-Za-z]']
+
+[[rule]]
+id = "D-03"
+category = "claude-style"
+name = "Provenance hedge"
+block_only = true
+why = "Careful notes on where a fact came from (\"untested\", \"not confirmed in writing\", \"our reading of\"), repeated slide after slide."
+patterns = ['\buntested\b', '\bnot\s+(?:yet\s+)?confirmed\b', '\bour\s+reading\s+of\b', '\bstill\s+a\s+draft\b', '\bnot\s+stated\b', '\bnot\s+discussed\s+yet\b', '\bto\s+be\s+confirmed\b', '\bnot\s+(?:yet\s+)?(?:verified|validated)\b', '\bassumption,?\s+not\s+(?:yet\s+)?(?:confirmed|verified)\b']
+
+[[rule]]
+id = "D-04"
+category = "claude-style"
+name = "Plain-question heading"
+block_only = true
+why = "Headings written as plain clauses (\"What we have learned so far\", \"What still needs an answer\", \"Why we are meeting\")."
+patterns = ['^\s*(?P<hit>(?:what|why|how|who|where)\s+(?:we|is|are|still|needs?|has|have|to|it|this|you)\b[^.?!:\n]{0,50})\s*$']
+
+[[rule]]
+id = "D-05"
+category = "claude-style"
+name = "Short label line"
+block_only = true
+why = "Short \"Label: value\" lines (\"Owner: to name\", \"Confirmed: this is right as written.\"). One is normal; many in a row read as generated."
+patterns = ['^\s*(?P<hit>(?-i:[A-Z])[A-Za-z&/\x27’ ().-]{1,32}:)\s+\S[^\n]{0,90}$']
+
+[[rule]]
+id = "D-06"
+category = "claude-style"
+name = "Short verdict line"
+block_only = true
+why = "A line that is one short sentence on its own (\"Screens come later.\", \"Nothing else changes.\"). One is normal; a deck full of them reads as generated."
+patterns = ['^\s*(?:[-*•]\s*)?(?P<hit>(?-i:[A-Z])[\w\x27’%$,-]*)(?:\s+[\w\x27’%$,-]+){1,5}\.\s*$']
+
+[[rule]]
+id = "D-07"
+category = "claude-style"
+name = "Undecided status"
+block_only = true
+why = "Status written as what has not happened yet (\"not yet decided\", \"No decision has been made\"). Generated decks hedge every open item this way."
+patterns = ['\bnot\s+yet\s+(?:decided|tested|known|agreed|received|scheduled|approved|signed|named|identified|defined)\b', '\bno\s+decision\s+(?:yet|has\s+been\s+made)\b', '\bto\s+be\s+(?:decided|agreed|named|scheduled|defined)\b', '\bhas\s+not\s+(?:yet\s+)?been\s+(?:tested|decided|agreed|identified|confirmed)\b']
+
+[[rule]]
+id = "D-08"
+category = "claude-style"
+name = "Deferral"
+block_only = true
+why = "Scope pushed off with a stock phrase (\"Screens come later\", \"can wait\", \"out of scope for now\")."
+patterns = ['\b(?:comes?|can\s+come)\s+later\b', '\bcan\s+wait\b', '\bout\s+of\s+scope\s+for\s+now\b', '\bfor\s+a\s+later\s+phase\b', '\bis\s+a\s+later\s+(?:step|phase|decision)\b']
+
+[[rule]]
+id = "X-01"
+category = "claude-style"
+name = "This matters"
+block_only = true
+why = "\"This matters because ...\" or \"Here's why this matters\": announcing importance instead of showing it."
+patterns = ['(?:^|[.!?]\s+)(?P<hit>(?:and\s+)?(?:this|that|it)\s+matters(?:\s+because)?\b)', '\bhere\x27s\s+why\s+(?:this|it|that)\s+matters\b']
+
+[[rule]]
+id = "X-02"
+category = "claude-style"
+name = "Quietly"
+block_only = true
+why = "\"Quietly\" as color (\"quietly shipped\", \"quietly the biggest change\"): a favorite Claude adverb for making a plain fact sound significant."
+patterns = ['\bquietly\b']
+
+# ------------------------------------------------------------ style signals
+#
+# Tier 2. The phrase rules above catch tell-tale wording; these catch the
+# shape of bland generated prose that avoids every listed phrase. Each
+# paragraph of at least `min_words` words is measured, each signal adds up to
+# its weight in points, and the paragraph is flagged (a bar in the margin,
+# reasons on hover) when the total reaches the threshold for the current
+# sensitivity. Phrase-rule points count too: `phrase_weight` style points per
+# phrase point, at most `phrase_cap`.
+#
+# The weights and thresholds are fitted, not guessed: scripts/calibrate fits
+# them on about 22,000 paragraphs of human and machine-written essays, news
+# and fiction (Ghostbuster dataset), then sets each threshold by the hardest
+# human genre, formal student essays: at most 5% (low), 10% (normal) or 20%
+# (high) of those paragraphs flagged. Other human writing sits lower: about
+# 2% of Wikipedia paragraphs at normal (7% at high), 1% of handbook and
+# technical-doc paragraphs, and almost no fiction, news or forum comments.
+# Re-run the fit after changing a word list.
+
+[style]
+enabled = true
+min_words = 40
+threshold_low = 6.7
+threshold_normal = 5.9
+threshold_high = 5.2
+phrase_weight = 0.15
+phrase_cap = 0.9
+
+# Words and phrases of the generic register: they pad a sentence without
+# committing to anything. Counted per 100 words.
+filler = [
+  "a variety of", "a wide range of", "a range of", "a number of", "various", "numerous", "diverse",
+  "plays a crucial role", "plays a vital role", "plays an important role", "plays a significant role", "plays a key role",
+  "role in", "crucial", "vital", "essential", "significant", "significantly", "important", "importance", "valuable", "key",
+  "it is important to", "it is essential to", "it is crucial to",
+  "individuals", "aspects", "factors", "challenges", "opportunities", "benefits", "strategies", "experiences",
+  "impact", "potential", "implications", "insights", "resources", "issues", "approach", "approaches", "efforts",
+  "growth", "balance", "landscape", "roles", "legacy", "capabilities", "innovation", "collaboration", "dialogue",
+  "overall", "ultimately", "additionally", "furthermore", "moreover", "within", "beyond", "ongoing", "heavily",
+  "ensure", "ensures", "ensuring", "provide", "provides", "providing", "promote", "promotes", "promoting",
+  "enhance", "enhances", "enhancing", "foster", "fosters", "fostering", "enable", "enables", "enabling",
+  "address", "addressing", "contribute", "contributes", "contributing", "highlight", "highlights", "highlighting",
+  "highlighted", "explore", "navigate", "prioritize", "maintain", "maintaining", "leading to", "serves", "serve as",
+  "served as", "shape", "shaping", "gain", "adapt", "evolve", "evolving", "align", "thrive", "inspire", "leveraging",
+  "establish", "encouraging", "engaging", "emerged as", "driven by", "advocate for", "surrounding", "targeted",
+  "a sense of", "ability to", "in order to", "as well as", "such as", "can help", "can lead to",
+  "in the face of", "reminder of", "the rise of", "era of", "the power of", "and support",
+  "effective", "effectively", "positive", "meaningful", "successful", "sustainable", "complex", "unique",
+  "immense", "collective", "commitment", "committed to", "by understanding", "not only", "understanding of",
+]
+filler_patterns = []
+
+# Sentence openers that count when a comma follows.
+connectors = [
+  "additionally", "furthermore", "moreover", "however", "in addition", "overall", "ultimately", "in conclusion",
+  "in summary", "consequently", "as a result", "therefore", "thus", "for example", "for instance", "similarly",
+  "on the other hand", "firstly", "secondly", "thirdly", "finally", "lastly", "first", "second", "third",
+  "in contrast", "nevertheless", "nonetheless", "in essence", "in fact", "indeed", "notably", "importantly",
+  "by doing so", "in this way", "as such", "in turn", "in today's world", "in recent years", "to begin with",
+  "despite this", "despite these challenges", "in other words", "that said", "simply put",
+]
+
+# How a summing-up sentence starts.
+closers = [
+  "overall", "in conclusion", "in summary", "ultimately", "in short", "all in all", "to summarize", "to sum up",
+  "to conclude", "in essence", "in the end", "by doing so", "taken together",
+]
+
+# Verbs that count in a ", verb-ing ..." tail at the end of a sentence.
+participles = [
+  "highlighting", "ensuring", "reflecting", "showcasing", "underscoring", "emphasizing", "emphasising",
+  "demonstrating", "allowing", "enabling", "fostering", "creating", "providing", "making", "offering",
+  "contributing", "helping", "leading", "resulting", "promoting", "enhancing", "improving", "reducing",
+  "increasing", "paving", "marking", "signaling", "signalling", "illustrating", "indicating", "suggesting",
+  "raising", "driving", "shaping", "reinforcing", "solidifying", "cementing", "positioning", "empowering",
+]
+
+# Everyday words of someone just talking. A paragraph with none of these and
+# no contractions, questions, asides or first person counts as "polished".
+informal = [
+  "you", "your", "because", "think", "thought", "got", "get", "go", "going to", "things", "thing", "stuff",
+  "a lot", "lots of", "kind of", "sort of", "a little", "a bit", "maybe", "probably", "pretty", "really",
+  "actually", "just", "quite", "sure", "guess", "anyway", "okay", "ok", "yeah", "yes", "anything", "anymore",
+  "almost", "even though", "after all", "said", "asked", "told", "know", "something", "enough", "trying to",
+  "to get", "good", "bad", "big", "perhaps", "so much",
+]
+
+# Points each signal adds at full strength.
+[style.weights]
+rhythm = 1.0           # sentences all about the same length
+sentence_length = 1.1  # average sentence in the 16-25 word middle
+triads = 0.5           # lists of three
+em_dashes = 0.8        # set by hand: rare in the 2023 samples
+connectors = 0.0       # "Additionally, ..." openers: as common in formal human writing, so off
+closer = 0.3           # "Overall, ..." / "In conclusion, ..."
+participles = 0.7      # ", ensuring ..." tails
+filler = 2.2           # generic register, per 100 words
+abstract_nouns = 0.0   # -tion / -ment / -ity density: marks formal writing, human or not, so off
+long_words = 0.0       # words of nine letters or more: same, off
+gerunds = 0.6          # "-ing" forms
+pairs = 1.0            # "growth and development"
+no_specifics = 0.8     # no numbers or figures
+polish = 1.8           # no contractions, asides, questions, first person, everyday words
+shape = 1.3            # neighboring paragraphs of the same size
+
+# ------------------------------------------------------- whole-message score
+#
+# Each line is judged with the `reach` lines on either side: the sum of
+# weight x ln(1 + hits) for each rule, plus style_weight x the best paragraph
+# style score. Fitted on run r1 by scripts/eval/fit_rules.py; thresholds flag
+# at most 0.5% (low), 1% (normal) and 5% (high) of each human source
+# (Slack-style and Ask HN comments, Enron email, academic, consulting and
+# Zenodo slides). Rules not listed here add nothing.
+[block]
+reach = 5
+style_weight = 0.171
+threshold_low = 4.351
+threshold_normal = 3.99
+threshold_high = 2.38
+weights = { "B-02" = 0.029, "B-03" = 0.158, "B-04" = 0.154, "C-01" = 2.703, "C-02" = 2.487, "C-03" = 1.214, "C-04" = 1.738, "C-05" = 0.755, "C-06" = 0.384, "C-07" = 1.810, "C-09" = 1.441, "C-10" = 0.405, "C-11" = 0.667, "C-12" = 0.514, "F-01" = 0.170, "F-03" = 0.285, "L-02" = 0.053, "L-03" = 0.248, "L-05" = 0.018, "L-13" = 0.024, "P-04" = 0.004, "P-11" = 0.072, "P-13" = 0.299, "P-17" = 0.027, "S-01" = 0.319, "S-03" = 0.219, "S-10" = 0.064, "S-12" = 0.113, "S-13" = 0.074, "S-23" = 0.050, "V-03" = 0.028, "V-09" = 0.085, "V-19" = 0.235, "V-21" = 0.015, "V-22" = 1.187, "V-23" = 0.174, "V-24" = 0.058, "V-25" = 0.005, "X-01" = 0.563, "X-02" = 1.355 }
+
+# Whole-deck score (plain-style run r2 with round-3 rules D-06..D-08, fit with --section deck --reach 400).
+# Evidence from every text box of a deck adds up; once the deck passes, the
+# tells on each slide are underlined. Thresholds: at most 0.5% / 1% / 5% of
+# the academic and zenodo talk decks flagged.
+[deck]
+style_weight = 0.000
+threshold_low = 6.758
+threshold_normal = 5.998
+threshold_high = 4.407
+weights = { "C-01" = 1.404, "C-02" = 2.989, "C-06" = 0.054, "C-07" = 0.058, "C-10" = 0.153, "C-12" = 0.058, "D-01" = 0.114, "D-03" = 1.774, "D-04" = 2.044, "D-05" = 0.664, "D-07" = 1.635, "D-08" = 0.098, "F-01" = 0.301, "F-03" = 1.055, "P-04" = 0.007, "P-06" = 0.683, "S-13" = 0.185, "V-01" = 0.098, "V-09" = 0.068, "V-19" = 0.520, "V-22" = 0.248, "V-25" = 0.043, "X-01" = 0.029, "X-02" = 0.189 }
+
+# One-slide score (fit with --kinds slides --section slide on r1 + r2 single
+# slides). Flags the slide on screen by itself, no paging. At Normal: about
+# 16-17% of plain Claude slides; academic 0.8%, zenodo 0.4%, consult 0.4%,
+# SEC (held out) 0.0%.
+[slide]
+style_weight = 0.000
+threshold_low = 3.975
+threshold_normal = 3.438
+threshold_high = 1.593
+weights = { "C-01" = 2.294, "C-02" = 1.489, "C-06" = 0.005, "C-07" = 0.654, "C-10" = 0.115, "C-12" = 0.273, "D-01" = 0.107, "D-03" = 1.425, "D-04" = 2.582, "D-05" = 1.323, "D-06" = 0.301, "D-07" = 1.309, "D-08" = 0.058, "F-01" = 0.435, "F-03" = 0.380, "P-04" = 0.009, "P-06" = 0.056, "S-03" = 0.067, "S-13" = 0.019, "S-20" = 0.006, "V-01" = 0.200, "V-09" = 0.494, "V-19" = 0.594, "V-22" = 0.115, "V-25" = 0.035 }

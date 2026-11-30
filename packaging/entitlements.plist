@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <!-- Reads Keynote / PowerPoint slide text over AppleScript. -->
+  <key>com.apple.security.automation.apple-events</key><true/>
+  <!-- Shared with the Safari extension (Contents/PlugIns/TellsSafari.appex):
+       the app listens for it on a socket in this group's container. -->
+  <key>com.apple.security.application-groups</key>
+  <array><string>8AW7TM7B82.com.rscott.tells</string></array>
+</dict>
+</plist>

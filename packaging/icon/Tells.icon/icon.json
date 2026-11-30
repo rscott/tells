@@ -1,0 +1,113 @@
+{
+  "fill-specializations": [
+    {
+      "value": {
+        "linear-gradient": [
+          "srgb:0.48627,0.90980,0.85490,1.00000",
+          "srgb:0.08627,0.66275,0.60392,1.00000"
+        ]
+      }
+    },
+    {
+      "appearance": "dark",
+      "value": {
+        "linear-gradient": [
+          "srgb:0.07059,0.25098,0.23529,1.00000",
+          "srgb:0.01569,0.07843,0.07451,1.00000"
+        ]
+      }
+    }
+  ],
+  "groups": [
+    {
+      "layers": [
+        {
+          "glass": false,
+          "image-name": "lens-shine.svg",
+          "name": "lens-shine"
+        },
+        {
+          "glass": true,
+          "image-name": "lens-led.svg",
+          "name": "lens-led"
+        },
+        {
+          "glass": false,
+          "image-name": "lens-glass.svg",
+          "name": "lens-glass"
+        },
+        {
+          "glass": false,
+          "image-name": "lens-bezel.svg",
+          "name": "lens-bezel"
+        }
+      ],
+      "name": "Lens",
+      "shadow": {
+        "kind": "layer-color",
+        "opacity": 0.5
+      },
+      "specular": true,
+      "translucency": {
+        "enabled": false,
+        "value": 0.5
+      }
+    },
+    {
+      "layers": [
+        {
+          "glass": true,
+          "image-name": "visor.svg",
+          "name": "visor"
+        },
+        {
+          "glass": false,
+          "image-name": "ears.svg",
+          "name": "ears"
+        }
+      ],
+      "name": "Visor",
+      "shadow": {
+        "kind": "layer-color",
+        "opacity": 0.5
+      },
+      "specular": true,
+      "translucency": {
+        "enabled": false,
+        "value": 0.5
+      }
+    },
+    {
+      "layers": [
+        {
+          "glass": false,
+          "image-name": "body-gloss.svg",
+          "name": "body-gloss"
+        },
+        {
+          "glass": false,
+          "image-name": "mouth.svg",
+          "name": "mouth"
+        },
+        {
+          "glass": true,
+          "image-name": "body.svg",
+          "name": "body"
+        }
+      ],
+      "name": "Body",
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.5
+      },
+      "specular": true,
+      "translucency": {
+        "enabled": false,
+        "value": 0.5
+      }
+    }
+  ],
+  "supported-platforms": {
+    "squares": "shared"
+  }
+}

@@ -1,0 +1,90 @@
+[
+ {
+  "input": "plain ascii text stays",
+  "expected": "plain ascii text stays"
+ },
+ {
+  "input": "café résumé",
+  "expected": "café résumé"
+ },
+ {
+  "input": "ﬁle ﬂow",
+  "expected": "file flow"
+ },
+ {
+  "input": "Ｈｅｌｌｏ full width",
+  "expected": "Hello full width"
+ },
+ {
+  "input": "U​sers",
+  "expected": "Users"
+ },
+ {
+  "input": "zero‌‍width﻿",
+  "expected": "zerowidth"
+ },
+ {
+  "input": "soft­hyphen",
+  "expected": "softhyphen"
+ },
+ {
+  "input": "аpple рayрal",
+  "expected": "apple paypal"
+ },
+ {
+  "input": "СОВЕР",
+  "expected": "COBEP"
+ },
+ {
+  "input": "unforgiviոg haⲅsh",
+  "expected": "unforgiving harsh"
+ },
+ {
+  "input": "Nuisanϲe",
+  "expected": "Nuisance"
+ },
+ {
+  "input": "𝚏ormed",
+  "expected": "formed"
+ },
+ {
+  "input": "equiѵariant",
+  "expected": "equivariant"
+ },
+ {
+  "input": "ορεn ΑΒΕ",
+  "expected": "opεn ABE"
+ },
+ {
+  "input": "x² + 1⁄ 2",
+  "expected": "x2 + 1⁄ 2"
+ },
+ {
+  "input": "① circled",
+  "expected": "1 circled"
+ },
+ {
+  "input": "näive (combining)",
+  "expected": "näive (combining)"
+ },
+ {
+  "input": "‘smart’ “quotes” — dash",
+  "expected": "‘smart’ “quotes” — dash"
+ },
+ {
+  "input": "Ⅳ Roman",
+  "expected": "IV Roman"
+ },
+ {
+  "input": "tab\tand\nnewline",
+  "expected": "tab\tand\nnewline"
+ },
+ {
+  "input": "Straße",
+  "expected": "Straße"
+ },
+ {
+  "input": "Ιντερ Greek word",
+  "expected": "Ivtεp Greek word"
+ }
+]
