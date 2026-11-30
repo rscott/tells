@@ -61,6 +61,9 @@ pub struct Prefs {
     /// The "why" card opens when the pointer rests on a mark. Off: only a
     /// click on the mark opens it (the same in the browser extensions).
     pub hover_cards: bool,
+    /// Experimental: the why card says which AI family (Claude, ChatGPT,
+    /// Gemini) a flagged text sounds most like. Off by default.
+    pub family_names: bool,
     /// Pause marks while the microphone is in use (calls, meetings).
     pub pause_in_calls: bool,
     /// The menu bar robot turns purple while something is flagged.
@@ -84,6 +87,7 @@ impl Default for Prefs {
             mark_style: "bar".into(),
             mark_style_picked: false,
             hover_cards: true,
+            family_names: false,
             pause_in_calls: true,
             robot_color: true,
             shortcut_pause_all: crate::shortcuts::DEFAULT_PAUSE_ALL.into(),

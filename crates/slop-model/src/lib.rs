@@ -10,6 +10,7 @@
 
 use std::path::Path;
 
+pub mod family;
 pub mod registry;
 pub mod textnorm;
 
@@ -42,7 +43,7 @@ pub struct Thresholds {
 
 /// The shared part: tokenizer, BERT encoder and pooler. A multi-head
 /// model ("kind": "multi") loads it once for all its heads.
-struct Encoder {
+pub(crate) struct Encoder {
     bert: BertModel,
     pooler: Linear,
     tokenizer: Tokenizer,
@@ -52,6 +53,84 @@ struct Encoder {
     textnorm: bool,
 }
 
+impl Encoder {
+    /// The tokenizer, encoder and pooler of the model in `dir`, with the
+    /// weights (for its heads), its metadata (`meta`: `tells.json`, or
+    /// `family.json` for a family model) and the hidden size.
+    pub(crate) fn load(
+        dir: &Path,
+        meta: &str,
+    ) -> Result<(std::sync::Arc<Self>, VarBuilder<'static>, serde_json::Value, usize), ModelError> {
+        let device = Device::Cpu;
+        let config: Config =
+            serde_json::from_str(&std::fs::read_to_string(dir.join("config.json"))?)?;
+        let t: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(dir.join(meta))?)?;
+        let stored_half = t.get("dtype").and_then(|v| v.as_str()) == Some("bf16");
+        let dtype = if stored_half || HALF.load(std::sync::atomic::Ordering::Relaxed) {
+            DType::BF16
+        } else {
+            DType::F32
+        };
+        let vb = unsafe {
+            VarBuilder::from_mmaped_safetensors(&[dir.join("model.safetensors")], dtype, &device)?
+        };
+        let bert = BertModel::load(vb.clone(), &config)?;
+        let h = config.hidden_size;
+        let pooler = candle_nn::linear(h, h, vb.pp("bert.pooler.dense"))?;
+        let mut tokenizer = Tokenizer::from_file(dir.join("tokenizer.json"))
+            .map_err(|e| ModelError::Tokenizer(e.to_string()))?;
+        tokenizer
+            .with_truncation(Some(TruncationParams {
+                max_length: MAX_TOKENS,
+                ..Default::default()
+            }))
+            .map_err(|e| ModelError::Tokenizer(e.to_string()))?;
+        tokenizer.with_padding(None);
+        let textnorm = match t.get("normalize").and_then(|v| v.as_str()) {
+            None => false,
+            Some(textnorm::VERSION) => true,
+            Some(other) => {
+                return Err(ModelError::Tokenizer(format!(
+                    "unknown text normalization {other:?}"
+                )))
+            }
+        };
+        let enc = std::sync::Arc::new(Encoder {
+            bert,
+            pooler,
+            tokenizer,
+            device,
+            textnorm,
+        });
+        Ok((enc, vb, t, h))
+    }
+
+    /// The pooled [CLS] vector of `text` (BERT pooler: dense + tanh), as
+    /// in training; heads are a linear layer on top.
+    fn pooled(&self, text: &str) -> Result<Tensor, ModelError> {
+        let unmarked = strip_list_glyphs(text);
+        let normed;
+        let text = if self.textnorm {
+            normed = textnorm::norm(&unmarked);
+            normed.as_str()
+        } else {
+            unmarked.as_ref()
+        };
+        let tok = self
+            .tokenizer
+            .encode(text, true)
+            .map_err(|err| ModelError::Tokenizer(err.to_string()))?;
+        let ids = Tensor::new(tok.get_ids(), &self.device)?.unsqueeze(0)?;
+        let types = Tensor::new(tok.get_type_ids(), &self.device)?.unsqueeze(0)?;
+        let mask = Tensor::new(tok.get_attention_mask(), &self.device)?.unsqueeze(0)?;
+        let hidden = self.bert.forward(&ids, &types, Some(&mask))?;
+        let cls = hidden.get_on_dim(1, 0)?;
+        Ok(self.pooler.forward(&cls)?.tanh()?)
+    }
+}
+
+#[derive(Clone)]
 pub struct SlideModel {
     enc: std::sync::Arc<Encoder>,
     classifier: Linear,
@@ -91,59 +170,32 @@ fn logit(p: f32) -> f32 {
 
 impl SlideModel {
     /// Load the exported model from `dir`. For a multi-head model this is
-    /// its first head; use [`SlideModel::load_heads`] to get all of them.
+    /// its first head in name order ("message"); the app picks a head by
+    /// kind with [`SlideModel::load_kind`] instead.
     pub fn load(dir: &Path) -> Result<Self, ModelError> {
         let mut heads = Self::load_heads(dir)?;
         Ok(heads.remove(0))
+    }
+
+    /// The head of the model in `dir` that judges `kind` ("slide" or
+    /// "message"): for a multi-head model the head of that name, else its
+    /// only head.
+    pub fn load_kind(dir: &Path, kind: &str) -> Result<Self, ModelError> {
+        Ok(Self::pick_head(Self::load_heads(dir)?, kind))
+    }
+
+    /// The head named `kind` among `heads` (from [`SlideModel::load_heads`]),
+    /// else the first. `heads` must not be empty.
+    pub fn pick_head(mut heads: Vec<Self>, kind: &str) -> Self {
+        let i = heads.iter().position(|h| h.kind == kind).unwrap_or(0);
+        heads.swap_remove(i)
     }
 
     /// Every head in `dir`, sharing one encoder: `[("slide", m)]` for a
     /// single model of that kind, or one per entry of `tells.json`
     /// `"heads"` for `"kind": "multi"` (weights `head_<name>.*`).
     pub fn load_heads(dir: &Path) -> Result<Vec<Self>, ModelError> {
-        let device = Device::Cpu;
-        let config: Config =
-            serde_json::from_str(&std::fs::read_to_string(dir.join("config.json"))?)?;
-
-        let t: serde_json::Value =
-            serde_json::from_str(&std::fs::read_to_string(dir.join("tells.json"))?)?;
-        let stored_half = t.get("dtype").and_then(|v| v.as_str()) == Some("bf16");
-        let dtype = if stored_half || HALF.load(std::sync::atomic::Ordering::Relaxed) {
-            DType::BF16
-        } else {
-            DType::F32
-        };
-        let vb = unsafe {
-            VarBuilder::from_mmaped_safetensors(&[dir.join("model.safetensors")], dtype, &device)?
-        };
-        let bert = BertModel::load(vb.clone(), &config)?;
-        let h = config.hidden_size;
-        let pooler = candle_nn::linear(h, h, vb.pp("bert.pooler.dense"))?;
-        let mut tokenizer = Tokenizer::from_file(dir.join("tokenizer.json"))
-            .map_err(|e| ModelError::Tokenizer(e.to_string()))?;
-        tokenizer
-            .with_truncation(Some(TruncationParams {
-                max_length: MAX_TOKENS,
-                ..Default::default()
-            }))
-            .map_err(|e| ModelError::Tokenizer(e.to_string()))?;
-        tokenizer.with_padding(None);
-        let textnorm = match t.get("normalize").and_then(|v| v.as_str()) {
-            None => false,
-            Some(textnorm::VERSION) => true,
-            Some(other) => {
-                return Err(ModelError::Tokenizer(format!(
-                    "unknown text normalization {other:?}"
-                )))
-            }
-        };
-        let enc = std::sync::Arc::new(Encoder {
-            bert,
-            pooler,
-            tokenizer,
-            device,
-            textnorm,
-        });
+        let (enc, vb, t, h) = Encoder::load(dir, "tells.json")?;
         let kind = t.get("kind").and_then(|v| v.as_str()).unwrap_or("slide");
         let mut out = Vec::new();
         if kind == "multi" {
@@ -210,26 +262,7 @@ impl SlideModel {
     /// Log-odds that `text` is Claude's (logit of the Claude class minus
     /// the human one). Unlike the probability, it doesn't saturate.
     pub fn margin(&self, text: &str) -> Result<f32, ModelError> {
-        let e = &self.enc;
-        let unmarked = strip_list_glyphs(text);
-        let normed;
-        let text = if e.textnorm {
-            normed = textnorm::norm(&unmarked);
-            normed.as_str()
-        } else {
-            unmarked.as_ref()
-        };
-        let tok = e
-            .tokenizer
-            .encode(text, true)
-            .map_err(|err| ModelError::Tokenizer(err.to_string()))?;
-        let ids = Tensor::new(tok.get_ids(), &e.device)?.unsqueeze(0)?;
-        let types = Tensor::new(tok.get_type_ids(), &e.device)?.unsqueeze(0)?;
-        let mask = Tensor::new(tok.get_attention_mask(), &e.device)?.unsqueeze(0)?;
-        let hidden = e.bert.forward(&ids, &types, Some(&mask))?;
-        // BERT pooler: dense + tanh on the [CLS] token, then the 2-way head.
-        let cls = hidden.get_on_dim(1, 0)?;
-        let pooled = e.pooler.forward(&cls)?.tanh()?;
+        let pooled = self.enc.pooled(text)?;
         let logits = self.classifier.forward(&pooled)?.squeeze(0)?;
         let l = logits.to_dtype(DType::F32)?.to_vec1::<f32>()?;
         Ok(l[1] - l[0])
@@ -264,6 +297,47 @@ impl SlideModel {
         units.sort_by(|a, b| b.drop.total_cmp(&a.drop));
         units.truncate(3);
         Ok(Explanation { units })
+    }
+
+    /// The smallest set of lines (tried in order of how much each adds)
+    /// whose removal brings the text under `flag_margin` (the log-odds a
+    /// flag needs), so fixing the marked lines clears the flag instead of
+    /// surfacing new ones. Empty when no line stands out or when it would
+    /// take more than half the lines: the text reads this way as a whole.
+    pub fn explain_until(
+        &self,
+        parts: &[&str],
+        max_units: usize,
+        flag_margin: f32,
+    ) -> Result<Explanation, ModelError> {
+        let full = parts.join("\n");
+        let base = self.margin(&full)?;
+        let mut units = split_units(parts);
+        let total = units.len();
+        units.sort_by_key(|u| std::cmp::Reverse(u.range.len()));
+        units.truncate(max_units);
+        for u in &mut units {
+            u.drop = base - self.margin(&without(parts, std::slice::from_ref(u)))?;
+        }
+        units.retain(|u| u.drop > 0.0);
+        units.sort_by(|a, b| b.drop.total_cmp(&a.drop));
+        let most = (total / 2).max(1);
+        let mut picked: Vec<Unit> = Vec::new();
+        for u in units {
+            if picked.len() >= most {
+                break;
+            }
+            picked.push(u);
+            if self.margin(&without(parts, &picked))? < flag_margin {
+                // Lines that add only a little stay unmarked: they are
+                // needed to pass, but say nothing on their own.
+                if picked.iter().all(|u| u.drop < KEY_DROP) {
+                    break;
+                }
+                return Ok(Explanation { units: picked });
+            }
+        }
+        Ok(Explanation { units: Vec::new() })
     }
 
     /// Share of held-out human slides that score below `p`, interpolated
@@ -362,6 +436,28 @@ impl Explanation {
             }
         )
     }
+}
+
+/// `parts` joined with newlines, leaving out `units`.
+fn without(parts: &[&str], units: &[Unit]) -> String {
+    let mut rest = String::new();
+    for (i, p) in parts.iter().enumerate() {
+        if i > 0 {
+            rest.push('\n');
+        }
+        let mut cut: Vec<&std::ops::Range<usize>> =
+            units.iter().filter(|u| u.part == i).map(|u| &u.range).collect();
+        cut.sort_by_key(|r| r.start);
+        let mut at = 0;
+        for r in cut {
+            if r.start >= at {
+                rest.push_str(&p[at..r.start]);
+                at = r.end;
+            }
+        }
+        rest.push_str(&p[at.min(p.len())..]);
+    }
+    rest
 }
 
 /// Lines of each part with at least 3 words; a part that is a single line
@@ -469,11 +565,43 @@ fn fmt_count(n: u64) -> String {
     groups.join(",")
 }
 
+/// Public names of model versions shipped before `tells.json` had a
+/// `"name"`, by folder. Folders keep their old names so existing installs,
+/// saved choices and training scripts keep working; only what people see
+/// changes. New versions say their name in `tells.json` instead
+/// (`"name": "Tells Base 2"`), so this list doesn't grow.
+pub const PUBLIC_NAMES: &[(&str, &str)] = &[
+    ("student12-mined2", "Tells Base 1"),
+    ("student12-mined2-bf16", "Tells Mini 1"),
+    // The family model (under family/, never in the picker).
+    ("student12-fresh2-family-export", "Tells Family 1"),
+];
+
+/// The name people see for the version in `folder`: `tells.json`
+/// `"name"` when given, else [`PUBLIC_NAMES`]; `None` for older and
+/// experimental versions, which show their folder name.
+pub fn public_name(folder: &str, meta_name: Option<&str>) -> Option<String> {
+    meta_name
+        .filter(|n| !n.trim().is_empty())
+        .map(|n| n.trim().to_owned())
+        .or_else(|| PUBLIC_NAMES.iter().find(|(f, _)| *f == folder).map(|(_, n)| (*n).to_owned()))
+}
+
+/// The name people see for the version in `dir`: its public name, else
+/// its folder name.
+pub fn display_name(dir: &Path) -> String {
+    let folder = dir.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+    let meta = read_meta(dir);
+    public_name(folder, meta.as_ref().and_then(|m| m.name.as_deref())).unwrap_or_else(|| folder.to_owned())
+}
+
 /// What a model version's `tells.json` says, read without loading weights:
 /// for the settings window.
 #[derive(Debug, Clone, Default)]
 pub struct Meta {
     pub kind: String,
+    /// Public name, from `tells.json` `"name"` (see [`public_name`]).
+    pub name: Option<String>,
     pub label: Option<String>,
     /// Training sources, if listed.
     pub sources: Vec<String>,
@@ -518,6 +646,7 @@ pub fn read_meta(dir: &Path) -> Option<Meta> {
         .unwrap_or_default();
     Some(Meta {
         kind,
+        name: t.get("name").and_then(|v| v.as_str()).filter(|n| !n.is_empty()).map(str::to_owned),
         label: t.get("label").and_then(|v| v.as_str()).map(str::to_owned),
         sources,
         false_alarms,
@@ -607,6 +736,17 @@ const COMMON_WORDS: [&str; 40] = [
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn without_cuts_ranges_per_part() {
+        let parts = ["one two three\nfour five six", "seven eight nine"];
+        let u = |part, range| Unit { part, range, drop: 0.0 };
+        assert_eq!(without(&parts, &[u(0, 0..13)]), "\nfour five six\nseven eight nine");
+        assert_eq!(
+            without(&parts, &[u(0, 14..27), u(0, 0..13), u(1, 0..5)]),
+            "one two three\n\n eight nine".replacen("one two three", "", 1)
+        );
+    }
+
     use super::*;
 
     #[test]

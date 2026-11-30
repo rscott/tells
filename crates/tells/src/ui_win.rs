@@ -12,7 +12,7 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use slop_engine::Sensitivity;
-use slop_model::registry::{self, Pick};
+use slop_model::registry;
 use slop_platform::windows::chip::{self, ChipEvent};
 use slop_platform::windows::{app_info, DraftChip, Tooltip, WinOverlay};
 use slop_platform::{Overlay, Rect};
@@ -574,15 +574,16 @@ fn post_from_worker(o: Out) {
                 if DEBUG_SCROLL.load(Ordering::Relaxed) {
                     tlog!("show {} marks", marks.len());
                 }
-                ui.tooltip.hide();
-                ui.hover = None;
                 // "Whole paragraphs" off: phrases only.
                 let marks: Vec<_> = if ui.prefs.bars {
                     marks
                 } else {
                     marks.into_iter().filter(|m| m.kind == slop_platform::MarkKind::Underline).collect()
                 };
+                let (x, y) = cursor();
+                let before = ui.overlay.mark_at(x, y).map(|(_, pl)| pl.mark.clone());
                 ui.overlay.show(&marks);
+                keep_hover(ui, x, y, before);
                 crate::motion_win::watch(marks.iter().map(|m| m.rect));
                 kick_fade(ui);
             }
@@ -843,11 +844,11 @@ fn build_menu(prefs: &prefs::Prefs) -> Menus {
     }
 }
 
+/// A model pick in Settings > Models: the version that judges
+/// everything (decks with its slide head, the rest with its message
+/// head), or none.
 #[derive(Clone)]
-pub(crate) enum ModelChoice {
-    Slide(Option<String>),
-    Other(Pick),
-}
+pub(crate) struct ModelChoice(pub Option<String>);
 
 fn on_menu(id: MenuId) {
     let mut later: Option<fn()> = None;
@@ -962,6 +963,9 @@ fn apply_ext_settings(ui: &mut Ui, c: &crate::ext_settings::Change) {
         set_drafts(ui, d);
         crate::settings_win::changed();
     }
+    if let Some(f) = c.family.filter(|f| *f != ui.prefs.family_names) {
+        set_family_names(ui, f);
+    }
     if let Some(h) = c.look.as_ref().and_then(|l| l.hover).filter(|h| *h != ui.prefs.hover_cards) {
         set_hover_cards(ui, h);
     }
@@ -1064,6 +1068,15 @@ fn pause_to(ui: &mut Ui, p: bool) {
     apply_pause(ui);
 }
 
+/// Experimental: name the AI family on flagged texts' why cards.
+pub(crate) fn set_family_names(ui: &mut Ui, on: bool) {
+    ui.prefs.family_names = on;
+    ui.prefs.save();
+    send(Cmd::FamilyNames(on));
+    // Rebuild the cards now rather than on the next change.
+    send(Cmd::Dirty { rewalk: false });
+}
+
 pub(crate) fn set_drafts(ui: &mut Ui, on: bool) {
     ui.drafts_on = on;
     ui.menus.drafts.set_checked(on);
@@ -1141,15 +1154,11 @@ pub(crate) fn set_app_hidden(ui: &mut Ui, bundle_id: String, hidden: bool) {
     crate::settings_win::changed();
 }
 
-/// Pick a model version for slides or for other apps.
+/// Pick the model version (for slides and other apps alike).
 pub(crate) fn pick_model(ui: &mut Ui, c: ModelChoice) {
     if let Some(root) = registry::root() {
         let entries = registry::list(&root);
-        let mut sel = registry::selection(&root, &entries);
-        match c {
-            ModelChoice::Slide(n) => sel.slide = n,
-            ModelChoice::Other(p) => sel.message = p,
-        }
+        let sel = registry::select_one(c.0.as_ref().and_then(|n| entries.iter().find(|e| &e.name == n)));
         tlog!("models picked: slide={:?} other={:?}", sel.slide, sel.message);
         let _ = registry::save(&root, &sel);
     }
@@ -1518,6 +1527,38 @@ fn on_click(x: f64, y: f64) {
     });
 }
 
+/// The pointer's screen position.
+fn cursor() -> (f64, f64) {
+    let mut p = windows::Win32::Foundation::POINT::default();
+    unsafe {
+        let _ = windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut p);
+    }
+    (p.x as f64, p.y as f64)
+}
+
+/// The marks were drawn again (a fresh read, often several times a second,
+/// mostly at the same places). A card that is open, or about to open,
+/// stays as long as the pointer is still on the same mark: only the hit
+/// rect follows the new position. Before, every redraw closed the card and
+/// forgot the hovered mark, so a resting pointer lost its card or never
+/// got one. As on the Mac and in the extensions.
+fn keep_hover(ui: &mut Ui, x: f64, y: f64, before: Option<slop_platform::Mark>) {
+    if ui.hover.is_none() {
+        return;
+    }
+    let now = ui.overlay.mark_at(x, y).map(|(h, pl)| (h, pl.mark.clone()));
+    match (now, before) {
+        (Some((hit, m)), Some(b)) if m.same_card(&b) => ui.hover = Some(hit),
+        // Click mode: the card stays until the next click.
+        _ if !ui.prefs.hover_cards => {}
+        _ => {
+            ui.tooltip.hide();
+            ui.hover = None;
+            ui.hover_token += 1;
+        }
+    }
+}
+
 fn on_mouse_moved(x: f64, y: f64) {
     with_ui(|ui| {
         // Hover cards off: a click opens the card (`on_click`).
@@ -1536,16 +1577,15 @@ fn on_mouse_moved(x: f64, y: f64) {
         }
         let token = ui.hover_token;
         on_main_after(HOVER_DELAY, move || {
-            let mut p = windows::Win32::Foundation::POINT::default();
-            unsafe {
-                let _ = windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut p);
-            }
-            let (x, y) = (p.x as f64, p.y as f64);
+            let (x, y) = cursor();
             with_ui(|ui| {
                 if ui.hover_token != token {
                     return;
                 }
                 if ui.overlay.mark_at(x, y).map(|(h, _)| h) != ui.hover {
+                    // Not on it any more without a move: the next move over
+                    // a mark starts over.
+                    ui.hover = None;
                     return;
                 }
                 open_card_at(ui, x, y, false);

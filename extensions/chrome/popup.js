@@ -2,7 +2,7 @@
 // the iPhone): what Tells found on this page, and its options. Settings
 // come from the background script, which keeps them with the Tells app
 // (Mac, Windows) or the iPhone app, so the app and the browser match:
-//   {type: "settings"}             -> {sensitivity, drafts, paused,
+//   {type: "settings"}             -> {sensitivity, drafts, paused, family?,
 //                                      look: {color, style, hover},
 //                                      device, error?, canOpen?}
 //   {type: "settings", set: {...}} -> the same, after the change
@@ -94,6 +94,11 @@ const toTab = (tab, msg) => (tab ? api.tabs.sendMessage(tab.id, msg).catch(() =>
   // The "why" card on hover; off, a click on a mark (or its bar) opens it.
   const hoverCards = document.getElementById("hover-cards");
   hoverCards.addEventListener("change", () => setLook({ hover: hoverCards.checked }));
+  // Experimental: name the AI family on the why card. Only apps that can
+  // (Mac and Windows) send "family", so the row stays hidden elsewhere.
+  const familyRow = document.getElementById("family-row");
+  const familyNames = document.getElementById("family-names");
+  familyNames.addEventListener("change", () => change({ family: familyNames.checked }));
 
   function paint() {
     const off = !!(st && st.error);
@@ -102,6 +107,9 @@ const toTab = (tab, msg) => (tab ? api.tabs.sendMessage(tab.id, msg).catch(() =>
     drafts.disabled = off;
     hoverCards.checked = look().hover !== false;
     hoverCards.disabled = off;
+    familyRow.hidden = !(st && typeof st.family === "boolean");
+    familyNames.checked = !!(st && st.family);
+    familyNames.disabled = off;
     sens.forEach((b) => {
       b.setAttribute("aria-checked", String(b.dataset.s === ((st && st.sensitivity) || "normal")));
       b.disabled = off;

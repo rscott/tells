@@ -5,7 +5,7 @@
 
 use objc2::rc::Retained;
 use objc2::MainThreadMarker;
-use objc2_app_kit::{NSColor, NSFont, NSFontWeightSemibold, NSPanel, NSTextField, NSView};
+use objc2_app_kit::{NSColor, NSFont, NSFontWeightMedium, NSFontWeightSemibold, NSPanel, NSTextField, NSView};
 use objc2_foundation::{NSPoint, NSString};
 
 use super::overlay::make_panel;
@@ -142,6 +142,12 @@ impl WhyPanel {
         y += th + 6.0;
         if let Some(text) = &card.odds {
             let (o, oh) = label(text, 12.0, None, true, inner, true);
+            views.push((Retained::into_super(Retained::into_super(o)), Rect::new(PAD, y, inner, oh)));
+            y += oh + 8.0;
+        }
+        if let Some(text) = &card.family {
+            // Experimental family naming: its own line under the odds.
+            let (o, oh) = label(text, 12.0, Some(unsafe { NSFontWeightMedium }), false, inner, true);
             views.push((Retained::into_super(Retained::into_super(o)), Rect::new(PAD, y, inner, oh)));
             y += oh + 8.0;
         }

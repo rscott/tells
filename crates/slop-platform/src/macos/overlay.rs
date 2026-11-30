@@ -353,7 +353,8 @@ impl Overlay for MacOverlay {
                         // Mild phrases: on the card only.
                         PhraseLine::None => continue,
                     }
-                    c
+                    // The line sits under the text: the pointer on it counts.
+                    hover_area(c, UNDER_PAD.0, UNDER_PAD.1)
                 }
                 MarkKind::Bar => {
                     // Style bars: gray dots, never mistaken for a model flag.
@@ -369,7 +370,7 @@ impl Overlay for MacOverlay {
                         LineStyle::Solid => slot.push(Rect::new(c.x - clip.x, y - MODEL_SOLID + 1.0, c.w, MODEL_SOLID)),
                         LineStyle::Dotted => slot.extend(dots(Rect::new(c.x - clip.x, y - MODEL_DOT + 1.0, c.w, MODEL_DOT))),
                     }
-                    c
+                    hover_area(c, 0.0, MODEL_PAD_BELOW)
                 }
                 MarkKind::ModelBar => {
                     // The "Left bar" style: one bar beside the paragraph,
@@ -501,6 +502,17 @@ fn dark_mode(mtm: MainThreadMarker) -> bool {
         .is_some_and(|n| n.isEqualToString(unsafe { NSAppearanceNameDarkAqua }))
 }
 const BAR_HIT_PAD: f64 = 5.0;
+
+/// How far past a text line the pointer still counts as on its mark
+/// (above, below), in points, so pointing at the line drawn just under
+/// the text opens the card. The same as the extensions' hover areas.
+const UNDER_PAD: (f64, f64) = (2.0, 4.0);
+const MODEL_PAD_BELOW: f64 = 7.0;
+
+/// A line rect (AppKit coordinates, y up) grown by `above` and `below`.
+fn hover_area(r: Rect, above: f64, below: f64) -> Rect {
+    Rect::new(r.x, r.y - below, r.w, r.h + above + below)
+}
 
 fn sev_index(s: Severity) -> usize {
     match s {

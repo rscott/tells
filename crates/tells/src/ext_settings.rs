@@ -56,13 +56,20 @@ pub fn hover_pref(v: &Value) -> bool {
     v.get("hover_cards").and_then(|b| b.as_bool()).unwrap_or(true)
 }
 
+/// Whether the why card names the AI family a flagged text sounds like
+/// (`family_names` in the app's `settings.json`; experimental, off unless
+/// turned on).
+pub fn family_pref(v: &Value) -> bool {
+    v.get("family_names").and_then(|b| b.as_bool()).unwrap_or(false)
+}
+
 fn look_json(color: Option<[u8; 3]>, bar: bool, hover: bool) -> Value {
     let color = color.map(|[r, g, b]| format!("#{r:02x}{g:02x}{b:02x}"));
     json!({"color": color, "style": if bar { "bar" } else { "underline" }, "hover": hover})
 }
 
 /// What the popup shows: {"sensitivity": "low"|"normal"|"high", "drafts",
-/// "paused", "look": {"color": "#rrggbb"|null, "style", "hover"}}.
+/// "paused", "family", "look": {"color": "#rrggbb"|null, "style", "hover"}}.
 pub fn current() -> Value {
     let state = read_json("state.json");
     let app = read_json("settings.json");
@@ -76,6 +83,7 @@ pub fn current() -> Value {
         "sensitivity": sensitivity,
         "drafts": state.get("drafts").and_then(|d| d.as_bool()).unwrap_or(true),
         "paused": state.get("paused").and_then(|d| d.as_bool()).unwrap_or(false),
+        "family": family_pref(&app),
         "look": look_json(color, bar, hover_pref(&app)),
     })
 }
@@ -104,6 +112,9 @@ pub struct Change {
     pub drafts: Option<bool>,
     #[serde(default)]
     pub look: Option<Look>,
+    /// Experimental family naming on the why card.
+    #[serde(default)]
+    pub family: Option<bool>,
 }
 
 fn hex_rgb(s: &str) -> Option<[u8; 3]> {
@@ -130,7 +141,7 @@ impl Change {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.sensitivity.is_none() && self.drafts.is_none() && self.look.is_none()
+        self.sensitivity.is_none() && self.drafts.is_none() && self.look.is_none() && self.family.is_none()
     }
 
     /// The picked color as the app stores it (sRGB 0..1, three places), or
@@ -165,6 +176,9 @@ pub fn request(change: &Value) -> Result<Value, String> {
     if let Some(d) = c.drafts {
         pending["drafts"] = json!(d);
     }
+    if let Some(f) = c.family {
+        pending["family"] = json!(f);
+    }
     if let Some(l) = &c.look {
         pending["look"] = json!({"color": l.color, "style": l.style, "hover": l.hover});
     }
@@ -173,7 +187,7 @@ pub fn request(change: &Value) -> Result<Value, String> {
     std::fs::write(&tmp, pending.to_string()).map_err(|e| e.to_string())?;
     std::fs::rename(&tmp, &p).map_err(|e| e.to_string())?;
     let mut now = current();
-    for k in ["sensitivity", "drafts", "look"] {
+    for k in ["sensitivity", "drafts", "family", "look"] {
         if let Some(v) = pending.get(k) {
             now[k] = v.clone();
         }
@@ -239,5 +253,10 @@ mod tests {
         let click: Change =
             serde_json::from_value(json!({"look": {"color": null, "style": "underline", "hover": false}})).unwrap();
         assert_eq!(click.checked().look.unwrap().hover, Some(false));
+        let fam: Change = serde_json::from_value(json!({"family": true})).unwrap();
+        assert!(!fam.is_empty());
+        assert_eq!(fam.checked().family, Some(true));
+        assert!(!family_pref(&Value::Null));
+        assert!(family_pref(&json!({"family_names": true})));
     }
 }

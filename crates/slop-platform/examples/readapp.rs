@@ -30,7 +30,13 @@ fn main() {
             src.web_deck(),
             src.stats
         );
-        if i + 1 == passes {
+        if i + 1 == passes && std::env::var_os("READAPP_JSON").is_some() {
+            // One JSON string per paragraph, for the `judge` example.
+            for s in &snaps {
+                let t = &s.text.expose()[s.visible.clone()];
+                println!("{}", json_str(t));
+            }
+        } else if i + 1 == passes {
             for s in &snaps {
                 let t = s.text.expose();
                 let r = src.rects_for(s.target, 0..t.encode_utf16().count().min(4), "");
@@ -44,6 +50,21 @@ fn main() {
         }
         std::thread::sleep(std::time::Duration::from_millis(800));
     }
+}
+#[cfg(target_os = "macos")]
+fn json_str(t: &str) -> String {
+    let mut o = String::from("\"");
+    for c in t.chars() {
+        match c {
+            '"' => o.push_str("\\\""),
+            '\\' => o.push_str("\\\\"),
+            '\n' => o.push_str("\\n"),
+            c if (c as u32) < 0x20 => o.push_str(&format!("\\u{:04x}", c as u32)),
+            c => o.push(c),
+        }
+    }
+    o.push('"');
+    o
 }
 #[cfg(not(target_os = "macos"))]
 fn main() {}

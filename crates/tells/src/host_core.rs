@@ -49,6 +49,8 @@ pub struct Settings {
     pub left_bar: bool,
     /// The "why" card opens on hover (else only on a click on the mark).
     pub hover_cards: bool,
+    /// Experimental: name the AI family on flagged texts' cards.
+    pub family_names: bool,
 }
 
 impl Settings {
@@ -79,6 +81,8 @@ pub struct Host {
     explained: std::collections::HashMap<u64, Vec<(String, f32)>>,
     /// Leave-one-out scores of flagged phrases.
     drops: why::DropCache,
+    /// Experimental family naming (only while the setting is on).
+    family: why::FamilyNamer,
 }
 
 
@@ -102,6 +106,7 @@ impl Host {
             model_name: String::new(),
             explained: Default::default(),
             drops: Default::default(),
+            family: Default::default(),
         }
     }
 
@@ -113,6 +118,7 @@ impl Host {
         self.drafts.clear();
         self.explained.clear();
         self.drops.clear();
+        self.family.reload();
     }
 
     /// Answer one request.
@@ -136,7 +142,7 @@ impl Host {
         } else {
             let (results, mut paragraphs, bits) = scan_bits(&self.engine, &req.texts, opts);
             let flagged = model_flags(self, &req.texts, opts.sensitivity, &mut paragraphs);
-            let cards = cards(self, &req.texts, bits, &flagged, opts.sensitivity);
+            let cards = cards(self, &req.texts, bits, &flagged, opts.sensitivity, st.family_names);
             (results, paragraphs, cards)
         };
         json!({"id": req.id, "paused": st.paused, "results": results,
@@ -271,6 +277,7 @@ fn cards(
     bits: Bits,
     flagged: &[Option<f32>],
     sensitivity: Sensitivity,
+    family_names: bool,
 ) -> Vec<Value> {
     let mut explained = 0;
     let mut out = Vec::with_capacity(texts.len());
@@ -278,7 +285,9 @@ fn cards(
         let mut verdict = None;
         let mut sentences = Vec::new();
         let mut drops = vec![None; phrases.len()];
+        let mut family = None;
         if let (Some(p), Some(m)) = (p, &host.model) {
+            family = host.family.line(family_names, t);
             verdict = Some(why::ModelVerdict {
                 grade: m.grade(*p),
                 q: m.human_percentile(*p),
@@ -320,6 +329,7 @@ fn cards(
             styles,
             sensitivity,
             note: None,
+            family,
         });
         out.push(card.map_or(Value::Null, |c| card_json(&c)));
     }
@@ -343,7 +353,8 @@ fn card_json(c: &slop_platform::WhyCard) -> Value {
            "verdict": c.verdict.key(), "verdict_title": c.verdict.title(),
            "line": c.line.map(|l| l.key()), "odds": c.odds,
            "hint": c.line.map(|_| slop_platform::HINT),
-           "items": items, "pills": c.pills, "note": c.note})
+           "items": items, "pills": c.pills, "note": c.note,
+           "family": c.family})
 }
 
 /// A draft verdict for the extension, offsets in UTF-16 units.

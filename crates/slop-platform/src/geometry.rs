@@ -257,6 +257,22 @@ pub fn hard_break(prev_box: Rect, prev: &str, next: &str, para_right: f64) -> bo
         || (prev.trim_end().ends_with(['.', '!', '?', ':']) && opens_item(next))
 }
 
+/// Whether a text run that starts on a new line got there by wrapping: the
+/// line before it (ending at `prev_end_x`) ran too close to the paragraph's
+/// right edge for the run's first word (and a space) to fit. A hard break
+/// leaves room. Window width decides wraps, so text that only wrapped
+/// must not get a line break, or the same paragraph would read differently
+/// at another width (or on another computer).
+pub fn wrapped_onto(prev_end_x: f64, para_right: f64, next: &str, line_h: f64) -> bool {
+    let word = next
+        .split_whitespace()
+        .next()
+        .map_or(0, |w| w.chars().count());
+    // A generous width per character (wide letters, bold); a space.
+    let need = word as f64 * 0.6 * line_h + 0.8 * line_h;
+    para_right - prev_end_x < need
+}
+
 /// "Cost: ...", "Next steps: ...", "• ...", "- ...", "2. ...".
 fn opens_item(line: &str) -> bool {
     let t = line.trim_start();
@@ -280,6 +296,17 @@ fn opens_item(line: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_run_that_only_wrapped_isnt_a_line_break() {
+        // 20 px lines, paragraph right edge at 600.
+        // The line before ended 30 px short: "configuration" can't fit.
+        assert!(wrapped_onto(570.0, 600.0, "configuration of it", 20.0));
+        // Ended 300 px short: a hard break.
+        assert!(!wrapped_onto(300.0, 600.0, "configuration of it", 20.0));
+        // A short word that would have fit in 60 px.
+        assert!(!wrapped_onto(540.0, 600.0, "a b", 20.0));
+    }
 
     #[test]
     fn wave_spans_the_line_and_stays_within_its_height() {

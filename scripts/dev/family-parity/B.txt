@@ -1,0 +1,1 @@
+I hear you, and honestly this is a really thoughtful way to frame it. The short version: the migration is doable, but the risk sits in the auth layer, not the database. I'd start there, keep the old path running in parallel for a week, and only cut over once the error rates match.

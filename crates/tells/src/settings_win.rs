@@ -12,7 +12,7 @@
 use std::cell::{Cell, RefCell};
 
 use slop_engine::Sensitivity;
-use slop_model::registry::{self, Pick};
+use slop_model::registry;
 use windows::core::{w, HSTRING};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::DwmSetWindowAttribute;
@@ -107,13 +107,12 @@ struct AppRow {
 }
 
 struct Models {
-    /// (folder name, title) of the versions for slides and for other apps.
-    slides: Vec<(String, String)>,
-    others: Vec<(String, String)>,
-    /// Index into `slides` (len: none).
-    slide: usize,
-    /// Index into `others` (len: same as slides, len + 1: none).
-    other: usize,
+    /// (folder name, title) of each installed version, for the one picker.
+    all: Vec<(String, String)>,
+    /// Index into `all` (len: none; len + 1: `mixed`).
+    current: usize,
+    /// An older choice of two different versions, shown until a new pick.
+    mixed: Option<String>,
     /// (title, details) of each installed version, newest first.
     versions: Vec<(String, String)>,
 }
@@ -159,17 +158,16 @@ fn gather_models() -> Option<Models> {
     let entries = registry::list(&root);
     let sel = registry::selection(&root, &entries);
     let pair = |e: &registry::Entry| (e.name.clone(), e.title());
-    let slides: Vec<_> = entries.iter().filter(|e| e.serves("slide")).map(pair).collect();
-    let others: Vec<_> = entries.iter().filter(|e| e.serves("message")).map(pair).collect();
-    let slide = sel
-        .slide
-        .as_ref()
-        .and_then(|n| slides.iter().position(|(m, _)| m == n))
-        .unwrap_or(slides.len());
-    let other = match &sel.message {
-        Pick::Model(m) => others.iter().position(|(n, _)| n == m).unwrap_or(others.len()),
-        Pick::UseSlide => others.len(),
-        Pick::Off => others.len() + 1,
+    // Tells Base and Mini first, then older versions.
+    let all: Vec<_> = registry::picker_order(&entries).into_iter().map(pair).collect();
+    let (current, mixed) = match registry::in_use(&sel) {
+        registry::InUse::Model(n) => (all.iter().position(|(m, _)| *m == n).unwrap_or(all.len()), None),
+        registry::InUse::Off => (all.len(), None),
+        registry::InUse::Mixed(a, b) => (all.len() + 1, Some(format!(
+            "{} for slides, {} elsewhere",
+            registry::display_name(&root, &a),
+            registry::display_name(&root, &b)
+        ))),
     };
     let mut sorted: Vec<&registry::Entry> = entries.iter().collect();
     sorted.sort_by_key(|a| std::cmp::Reverse(a.modified));
@@ -196,7 +194,7 @@ fn gather_models() -> Option<Models> {
             (e.title(), line)
         })
         .collect();
-    Some(Models { slides, others, slide, other, versions })
+    Some(Models { all, current, mixed, versions })
 }
 
 /// "1 in 300" for a rate.
@@ -248,6 +246,7 @@ enum Tog {
     Drafts,
     DraftClean,
     Hover,
+    Family,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -255,8 +254,7 @@ enum Dd {
     Sensitivity,
     DraftWords,
     MarkStyle,
-    Slide,
-    Other,
+    Model,
     AppMode(String),
 }
 
@@ -1129,14 +1127,16 @@ fn models(p: &mut Page, v: &View) {
         return;
     };
     p.heading("In use");
-    let slide = m.slides.get(m.slide).map_or("None".to_string(), |s| s.1.clone());
-    p.row("Slides", "Decks in PowerPoint and Google Slides, scored as a whole.", Ctl::Drop(Dd::Slide, slide));
-    let other = match m.others.get(m.other) {
+    let shown = match m.all.get(m.current) {
         Some(s) => s.1.clone(),
-        None if m.other == m.others.len() => "Same as slides".into(),
-        None => "None".into(),
+        None if m.current == m.all.len() => "None".into(),
+        None => m.mixed.clone().unwrap_or_default(),
     };
-    p.row("Other apps", "Chat, mail, documents and web pages.", Ctl::Drop(Dd::Other, other));
+    p.row(
+        "Model",
+        "Slides are judged by its slide-trained part, everything else by its message-trained part.",
+        Ctl::Drop(Dd::Model, shown),
+    );
     p.y += 4.0;
     p.buttons(&[(Bt::ShowModels, "Show Models Folder"), (Bt::RefreshModels, "Refresh")]);
 
@@ -1178,6 +1178,8 @@ fn marks(p: &mut Page, v: &View) {
         "Off: click a mark or its bar to see why it was flagged. Google Chrome follows this too.",
         Ctl::Toggle(Tog::Hover, pr.hover_cards),
     );
+    p.row("Name the AI family (experimental)", crate::why::FAMILY_NOTE, Ctl::Toggle(Tog::Family, pr.family_names));
+    p.note(&crate::why::family_status());
     p.heading("Underlines");
     p.row("Thickness", "Of the phrase underlines, at 100% scaling.", Ctl::Slider(pr.thickness));
     p.heading("Whole paragraphs");
@@ -1610,6 +1612,7 @@ fn click(h: HWND, hot: Hot, x: f64) {
                 Tog::Drafts => w.view.prefs.drafts,
                 Tog::DraftClean => w.view.prefs.draft_show_clean,
                 Tog::Hover => w.view.prefs.hover_cards,
+                Tog::Family => w.view.prefs.family_names,
             }) else {
                 return;
             };
@@ -1624,6 +1627,7 @@ fn click(h: HWND, hot: Hot, x: f64) {
                     ui::set_draft_options(u, min, on)
                 }
                 Tog::Hover => ui::set_hover_cards(u, on),
+                Tog::Family => ui::set_family_names(u, on),
                 Tog::Bars => {
                     let p = ui::prefs_of(u);
                     ui::set_mark_style(u, p.thickness, p.colors, on)
@@ -1717,18 +1721,14 @@ fn drop_down(h: HWND, d: Dd) {
                 let i = usize::from(v.prefs.look().style == slop_platform::MarkStyle::LeftBar);
                 (vec!["Underline".to_string(), "Bar on the left".into()], i)
             }
-            Dd::Slide => {
+            Dd::Model => {
                 let m = v.models.as_ref();
-                let mut items: Vec<String> = m.map(|m| m.slides.iter().map(|s| s.1.clone()).collect()).unwrap_or_default();
+                let mut items: Vec<String> = m.map(|m| m.all.iter().map(|s| s.1.clone()).collect()).unwrap_or_default();
                 items.push("None".into());
-                (items, m.map_or(0, |m| m.slide))
-            }
-            Dd::Other => {
-                let m = v.models.as_ref();
-                let mut items: Vec<String> = m.map(|m| m.others.iter().map(|s| s.1.clone()).collect()).unwrap_or_default();
-                items.push("Same as slides".into());
-                items.push("None".into());
-                (items, m.map_or(0, |m| m.other))
+                if let Some(x) = m.and_then(|m| m.mixed.clone()) {
+                    items.push(x);
+                }
+                (items, m.map_or(0, |m| m.current))
             }
             Dd::AppMode(id) => {
                 let i = match v.apps.iter().find(|a| &a.id == id).and_then(|a| a.mode) {
@@ -1778,22 +1778,15 @@ fn drop_down(h: HWND, d: Dd) {
             let s = if i == 1 { slop_platform::MarkStyle::LeftBar } else { slop_platform::MarkStyle::Underline };
             ui::with_state(|u| ui::set_mark_kind(u, s));
         }
-        Dd::Slide => {
-            let name = with_win(|w| w.view.models.as_ref().and_then(|m| m.slides.get(i).map(|s| s.0.clone()))).flatten();
-            ui::with_state(|u| ui::pick_model(u, ModelChoice::Slide(name)));
-        }
-        Dd::Other => {
+        Dd::Model => {
             let pick = with_win(|w| {
                 let m = w.view.models.as_ref()?;
-                Some(match m.others.get(i) {
-                    Some(s) => Pick::Model(s.0.clone()),
-                    None if i == m.others.len() => Pick::UseSlide,
-                    None => Pick::Off,
-                })
+                // The older two-model line: nothing to change.
+                (i <= m.all.len()).then(|| m.all.get(i).map(|s| s.0.clone()))
             })
             .flatten();
-            if let Some(p) = pick {
-                ui::with_state(|u| ui::pick_model(u, ModelChoice::Other(p)));
+            if let Some(name) = pick {
+                ui::with_state(|u| ui::pick_model(u, ModelChoice(name)));
             }
         }
         Dd::AppMode(id) => {

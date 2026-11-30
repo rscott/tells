@@ -61,6 +61,15 @@ const SKIP_ROLES: &[&str] = &[
 /// Roles that sit inside a sentence: their text joins the parent's paragraph.
 const INLINE_ROLES: &[&str] = &["AXLink", "AXStaticText"];
 
+/// Groups that are text styles inside a sentence (code, bold, emphasis,
+/// marked, inserted or deleted text, sub- and superscript, a time), not
+/// blocks: Chromium and WebKit give them an AXGroup role with a style
+/// subrole. Their words stay in the sentence's paragraph, as Windows
+/// keeps its inline text elements.
+fn inline_group(subrole: Option<&str>) -> bool {
+    subrole.is_some_and(|s| s.ends_with("StyleGroup") || s == "AXTimeGroup")
+}
+
 /// A node still to visit: (element, depth, block key, visible clip,
 /// enclosing web area).
 type WalkItem = (Element, usize, usize, Rect, Option<Element>);
@@ -229,6 +238,10 @@ pub struct Stats {
     /// Never set on the Mac (Windows keeps a browser's visible ranges
     /// between edit-only rescans).
     pub ranges_reused: bool,
+    /// Never set on the Mac, which always reads web pages from their
+    /// element tree (Windows does once a document's visible ranges are slow).
+    pub tree_docs: usize,
+    pub switched_to_tree: bool,
 }
 
 /// Longest text box (UTF-16 units) checked as a draft.
@@ -308,8 +321,16 @@ impl Default for MacTextSource {
 /// Does a static text piece start a new visual line? Positions only.
 /// A one-line piece: its box sits below the previous piece and back at (or
 /// left of) where that one started. A wrapped piece's box spans the full
-/// width from its second line, so its first glyph decides instead.
-fn starts_new_line(pieces: &[Piece], el: &Element, frame: Option<Rect>) -> bool {
+/// width from its second line, so its first glyph decides instead. A piece
+/// that is on a new line only because the line before it wrapped (it
+/// reached `right`, the paragraph's right edge) doesn't count.
+fn starts_new_line(
+    pieces: &[Piece],
+    el: &Element,
+    frame: Option<Rect>,
+    right: Option<f64>,
+    text: &str,
+) -> bool {
     let Some(f) = frame.filter(|f| !f.is_empty()) else { return false };
     let Some(prev) = pieces.last() else { return false };
     let Some(pf) = prev.frame.filter(|r| !r.is_empty()) else { return false };
@@ -318,20 +339,30 @@ fn starts_new_line(pieces: &[Piece], el: &Element, frame: Option<Rect>) -> bool 
         .filter_map(|p| p.frame.map(|r| r.h))
         .filter(|h| *h > 0.0)
         .fold(f64::MAX, f64::min);
-    if f.h < 1.6 * line_h {
-        return f.y >= pf.max_y() - 2.0 && f.x <= pf.x + 4.0;
-    }
-    if f.max_y() <= pf.max_y() + 2.0 {
-        return false;
-    }
     let n = prev.u.len();
-    match (
-        prev.el.bounds_for_range(n.saturating_sub(1), 1).filter(|r| !r.is_empty()),
-        el.bounds_for_range(0, 1).filter(|r| !r.is_empty()),
-    ) {
-        (Some(last), Some(first)) => first.y >= last.max_y() - 2.0 && first.x < last.x,
-        _ => false,
-    }
+    let last = || prev.el.bounds_for_range(n.saturating_sub(1), 1).filter(|r| !r.is_empty());
+    let prev_end = if f.h < 1.6 * line_h {
+        if !(f.y >= pf.max_y() - 2.0 && f.x <= pf.x + 4.0) {
+            return false;
+        }
+        // A one-line piece ends where its box does.
+        if pf.h < 1.6 * line_h {
+            pf.max_x()
+        } else {
+            last().map_or(pf.max_x(), |r| r.max_x())
+        }
+    } else {
+        if f.max_y() <= pf.max_y() + 2.0 {
+            return false;
+        }
+        match (last(), el.bounds_for_range(0, 1).filter(|r| !r.is_empty())) {
+            (Some(last), Some(first)) if first.y >= last.max_y() - 2.0 && first.x < last.x => {
+                last.max_x()
+            }
+            _ => return false,
+        }
+    };
+    !right.is_some_and(|r| crate::geometry::wrapped_onto(prev_end, r, text, line_h.min(f.h)))
 }
 
 /// Paragraph under construction during the walk.
@@ -339,6 +370,8 @@ struct BlockBuild {
     text: String,
     u16_len: usize,
     pieces: Vec<Piece>,
+    /// Right edge of the element the paragraph belongs to.
+    right: Option<f64>,
 }
 
 impl MacTextSource {
@@ -933,6 +966,9 @@ impl MacTextSource {
 
         // Blocks keyed by the walk index of their block-level parent.
         let mut blocks: Vec<(usize, BlockBuild)> = Vec::new();
+        // Right edge of each element walked (by walk index), for telling a
+        // wrapped line from a hard break in the paragraphs inside it.
+        let mut rights: std::collections::HashMap<usize, f64> = Default::default();
         let mut bytes = 0usize;
         let mut budget = MAX_WALK;
         let mut out_of_time = false;
@@ -992,6 +1028,9 @@ impl MacTextSource {
                         continue;
                     }
                 }
+            }
+            if let Some(f) = frame {
+                rights.insert(me, f.max_x());
             }
             // Scroll views and web viewports clip what is inside them.
             let mut clip = match (r.as_str(), frame) {
@@ -1105,6 +1144,7 @@ impl MacTextSource {
                                     text: String::new(),
                                     u16_len: 0,
                                     pieces: Vec::new(),
+                                    right: rights.get(&parent_block).copied(),
                                 },
                             ));
                             &mut blocks.last_mut().expect("just pushed").1
@@ -1116,7 +1156,7 @@ impl MacTextSource {
                     // on line starts and the model reads lines.
                     if !b.text.is_empty()
                         && !b.text.ends_with('\n')
-                        && starts_new_line(&b.pieces, &el, frame)
+                        && starts_new_line(&b.pieces, &el, frame, b.right, &text)
                     {
                         let trimmed = b.text.trim_end_matches([' ', '\t']).len();
                         b.u16_len -= b.text.len() - trimmed;
@@ -1149,7 +1189,7 @@ impl MacTextSource {
             if depth >= MAX_DEPTH {
                 continue;
             }
-            let block = if INLINE_ROLES.contains(&r.as_str()) {
+            let block = if INLINE_ROLES.contains(&r.as_str()) || inline_group(sub.as_deref()) {
                 parent_block
             } else {
                 me

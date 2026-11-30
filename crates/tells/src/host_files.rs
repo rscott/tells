@@ -102,7 +102,18 @@ fn paused_in(app_ids: &[&str]) -> bool {
 pub fn heartbeat(name: &str) {
     if let Some(d) = support_dir() {
         let _ = std::fs::create_dir_all(&d);
-        let _ = std::fs::write(d.join(name), b"");
+        let p = d.join(name);
+        // Set the time outright: on Windows, writing nothing to a file that
+        // is already empty leaves its modified time alone, so the app saw a
+        // stale heartbeat 15 s after the first one and drew over Chrome too.
+        let touched = std::fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .open(&p)
+            .and_then(|f| f.set_modified(std::time::SystemTime::now()));
+        if touched.is_err() {
+            let _ = std::fs::write(&p, b"");
+        }
     }
 }
 
@@ -139,6 +150,7 @@ pub fn settings(app_ids: &[&str]) -> Settings {
         mark_color,
         left_bar,
         hover_cards: crate::ext_settings::hover_pref(&app),
+        family_names: crate::ext_settings::family_pref(&app),
     }
 }
 

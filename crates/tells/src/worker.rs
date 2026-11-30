@@ -24,6 +24,8 @@ pub const DEBOUNCE: Duration = Duration::from_millis(150);
 const POSITION_CHECK: Duration = Duration::from_millis(700);
 /// Pause between the two reads that must agree before drawing.
 const SETTLE: Duration = Duration::from_millis(60);
+/// Extra reads, at most, while text moves under a screenshot-checked read.
+const MASK_SETTLE_ROUNDS: usize = 3;
 /// Pages that never go quiet still get a scan this often.
 const MAX_WAIT: Duration = Duration::from_millis(1000);
 /// Share of a window thumbnail that must change to count as a redraw
@@ -98,6 +100,8 @@ pub enum Cmd {
     /// "Check my drafts": score the text box being typed in and show the
     /// chip on it. On by default.
     Drafts(bool),
+    /// Experimental: name the AI family on flagged texts' cards.
+    FamilyNames(bool),
     /// Hide (true) or show again the marks in the front app.
     HideApp(bool),
     /// Read an app by screenshot (`Some(true)`), through accessibility
@@ -252,13 +256,16 @@ struct State {
     passage_verdict: std::collections::HashMap<u64, f32>,
     /// Last flag per (remembered message, chunk) and per message, for
     /// the hysteresis that keeps verdicts steady while scrolling.
-    hot_memo: std::collections::HashMap<(u64, usize), bool>,
+    hot_memo: std::collections::HashMap<(u64, u64), bool>,
     whole_memo: std::collections::HashMap<u64, bool>,
     /// Names of the model versions in use (slides, other apps), for the
     /// hover card.
     model_names: (String, String),
     /// Leave-one-out scores for the hover card's shares.
     drops: crate::why::DropCache,
+    /// Experimental family naming, and whether it's turned on.
+    family: crate::why::FamilyNamer,
+    family_on: bool,
     /// Apps whose marks the user hid from the hover card.
     hidden_apps: HashSet<String>,
     source: Source,
@@ -346,6 +353,8 @@ pub fn run(rx: Receiver<Cmd>, tx: Sender<Cmd>, trusted: bool, post: impl Fn(Out)
         whole_memo: Default::default(),
         model_names: Default::default(),
         drops: Default::default(),
+        family: Default::default(),
+        family_on: prefs.family_names,
         hidden_apps: crate::rules_file::hidden_apps(),
         source: Source::new(),
         observer: None,
@@ -674,6 +683,15 @@ fn debounce_and_scan(
     }
     let mut marks = st.scan_guarded();
     let read = st.source.stats;
+    // A re-read below starts the stats over; keep the switch to
+    // screenshot reading this read made.
+    let switched_to_ocr = read.switched_to_ocr;
+    if read.switched_to_tree {
+        tlog!(
+            "{} answers visible ranges slowly; reading its documents from their element tree",
+            st.bundle_id
+        );
+    }
     let scan_cost = t0.elapsed();
     if read.ranges_reused {
         st.owe_full.get_or_insert_with(Instant::now);
@@ -719,6 +737,51 @@ fn debounce_and_scan(
         }
         tlog!("rects moved between reads; reading again");
     }
+    // A screenshot decided which lines show (Electron apps such as Claude
+    // and Slack). It and the line positions asked of the app must come from
+    // a page holding still: smooth scrolling keeps gliding after the last
+    // scroll event, and a screenshot taken a moment before the positions
+    // puts every line 10-15 px off its text, so fully visible lines look
+    // hidden and their marks drop out until the next read. The text under
+    // the marks moved during the read: read again, and draw only a read the
+    // page held still through.
+    let mut unsettled = false;
+    if st.mask_stats().is_some() {
+        for round in 0..=MASK_SETTLE_ROUNDS {
+            let Some(m) = &marks else { break };
+            if EPOCH.load(Ordering::SeqCst) != epoch {
+                break;
+            }
+            // Chromium also updates element positions a few frames after
+            // a scroll stops: look a moment after the read, not right at
+            // its end, so positions that were stale during it show as moved.
+            std::thread::sleep(SETTLE);
+            let marked: HashSet<usize> = m.iter().map(|m| m.target).collect();
+            let (any, marked_moved) = st.source.positions_moved(&marked);
+            // Nothing marked now, but marks were up: the read may have
+            // dropped them all because the page moved under it.
+            let moved = marked_moved || (marked.is_empty() && !st.last_marks.is_empty() && any);
+            if !moved {
+                unsettled = false;
+                break;
+            }
+            unsettled = true;
+            if round == MASK_SETTLE_ROUNDS {
+                break;
+            }
+            tlog!("text moved during the screenshot read; reading again");
+            marks = st.scan_guarded();
+        }
+    }
+    if unsettled {
+        // Still moving after a few reads: draw this one, and read again
+        // once the page has had time to come to rest.
+        let tx = tx.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(250));
+            let _ = tx.send(Cmd::Dirty { rewalk: true });
+        });
+    }
     st.last_scan = Some((Instant::now(), scan_cost));
     let s = st.source.stats;
     if let Some((cap, ocr, lines)) = s.ocr {
@@ -740,7 +803,7 @@ fn debounce_and_scan(
         post(Out::NeedsScreenCapture);
     }
     tlog!(
-        "read {} {} nodes={}{} fields={} blocks={} pieces={} {:.1}ms bytes={} winfail={} shot={} switched={} pending={}{}",
+        "read {} {} nodes={}{} fields={} blocks={} pieces={} {:.1}ms bytes={} winfail={} shot={} switched={} tree={} pending={}{}",
         st.bundle_id,
         if read.ranges_reused {
             "reused"
@@ -759,6 +822,7 @@ fn debounce_and_scan(
         s.window_failed,
         s.by_screenshot,
         s.switched_to_ocr,
+        s.tree_docs,
         st.source.walk_pending(),
         match st.unplaced() {
             0 => String::new(),
@@ -773,7 +837,10 @@ fn debounce_and_scan(
     if st.source.stats.by_screenshot {
         st.front_window = st.pid.and_then(crate::platform::front_window_id);
     }
-    if st.source.stats.switched_to_ocr {
+    if read.switched_to_tree {
+        let _ = tx.send(Cmd::Dirty { rewalk: true });
+    }
+    if switched_to_ocr || st.source.stats.switched_to_ocr {
         tlog!(
             "{} answers too slowly; reading it by screenshot",
             st.bundle_id
@@ -1016,6 +1083,14 @@ impl State {
             Cmd::Sensitivity(s) => self.opts.sensitivity = s,
             Cmd::Trusted => self.trusted = true,
             Cmd::ReloadModels => self.reload_models(),
+            Cmd::FamilyNames(on) => {
+                self.family_on = on;
+                if !on {
+                    // Frees the family model's memory.
+                    self.family.line(false, "");
+                }
+                tlog!("family names {}", if on { "on" } else { "off" });
+            }
             Cmd::Drafts(on) => {
                 self.drafts_on = on;
                 self.draft_cache.clear();
@@ -1120,6 +1195,7 @@ impl State {
         let l = load_models();
         self.model_names = l.names.clone();
         self.drops.clear();
+        self.family.reload();
         self.model = l.slide;
         self.message_model = l.message;
         self.message_off = l.message_off;
@@ -1245,7 +1321,10 @@ impl State {
                         .map(|s| &s.text.expose()[s.visible.clone()])
                         .collect();
                     let t = Instant::now();
-                    if let Ok(e) = m.explain(&parts, EXPLAIN_UNITS) {
+                    // Mark the lines whose fix clears the flag (see
+                    // explain_until), so fixing them doesn't surface new ones.
+                    let flag_margin = (th / (1.0 - th).max(1e-7)).ln();
+                    if let Ok(e) = m.explain_until(&parts, EXPLAIN_UNITS, flag_margin) {
                         tlog!(
                             "slide explain {} key_lines={} {:.0}ms",
                             self.bundle_id,
@@ -1543,16 +1622,21 @@ impl State {
         let mut hit_budget = if shot { 0 } else { MAX_HIT_TESTS };
         let slide = self.slide_snaps(&snaps[..on_slide]);
         let deck_flag = self.deck_flag(&slide);
-        // A slide the local model flags gets its line under each text box,
-        // so it shows even when no single phrase is underlined.
+        // A slide the local model flags gets its line under the lines that
+        // drive the flag (or every line), so it shows even when no single
+        // phrase is underlined.
         if let Some(p) = self.model_flag {
             let parts: Vec<&str> = slide
                 .iter()
                 .map(|s| &s.text.expose()[s.visible.clone()])
                 .collect();
+            // Only an explanation of this slide's text: a stale one would
+            // point at lines of another slide.
+            let here = self.model_last.map(|m| m.0);
             let explain = self
                 .model_explain
                 .as_ref()
+                .filter(|e| Some(e.0) == here)
                 .map(|e| e.1.clone())
                 .unwrap_or_default();
             let mut why = self
@@ -1564,8 +1648,19 @@ impl State {
             why.push(' ');
             why.push_str(&explain.describe(&parts, "slide"));
             why.push_str(&style_reasons(&parts.join("\n")));
-            for snap in &slide {
-                model_bars(&mut self.source, snap, &why, sev, &mut marks);
+            // Mark the lines that drive the flag, so it's clear what to
+            // change; the whole slide only when no line stands out (it
+            // reads this way as a whole).
+            if explain.units.is_empty() {
+                for snap in &slide {
+                    model_bars(&mut self.source, snap, &why, sev, &mut marks);
+                }
+            } else {
+                for u in &explain.units {
+                    if let Some(snap) = slide.get(u.part) {
+                        model_bars_in(&mut self.source, snap, u.range.clone(), &why, sev, &mut marks);
+                    }
+                }
             }
             if let Some(m) = &self.model {
                 let cm = CardModel::new(
@@ -1583,6 +1678,10 @@ impl State {
                 }
             }
         }
+        // Lines on a slide are not judged one by one: most are too short
+        // to judge, and on human decks the message model flagged about 1 in
+        // 6 lines of 15+ words (SEC slides with a flagged line: 0.8% -> 19%),
+        // for under 1 point more AI caught (slidecheck/elements.md, 2026-11-30).
         // Everywhere else (Slack, mail, documents, web pages): the same model
         // judges each message of 15+ words as a whole.
         let in_deck =
@@ -1808,7 +1907,7 @@ impl State {
                 // remembered message is flagged, it stays flagged until it
                 // falls clearly below (and the other way round).
                 let th_lo = sigmoid(logit(th) - HYSTERESIS);
-                for (ci, c) in chunks.into_iter().enumerate() {
+                for c in chunks {
                     // Same words read again (OCR noise aside): same score.
                     let k = passage::fingerprint(&c);
                     let mg = match self.model_cache.get(&k) {
@@ -1833,12 +1932,14 @@ impl State {
                     weight += w;
                     let pc = (1.0 / (1.0 + (-mg as f64).exp())) as f32;
                     let on = if shared {
-                        let was = self.hot_memo.get(&(id, ci)).copied().unwrap_or(false);
+                        // Keyed by the chunk's words, not its place: lines
+                        // scrolled in above shift every chunk's index.
+                        let was = self.hot_memo.get(&(id, k)).copied().unwrap_or(false);
                         let on = pc >= if was { th_lo } else { th };
                         if self.hot_memo.len() >= MODEL_CACHE {
                             self.hot_memo.clear();
                         }
-                        self.hot_memo.insert((id, ci), on);
+                        self.hot_memo.insert((id, k), on);
                         on
                     } else {
                         pc >= th
@@ -1849,14 +1950,19 @@ impl State {
                 }
                 let partial =
                     (weight > 0).then(|| (1.0 / (1.0 + (-sum / weight as f64).exp())) as f32);
+                // Verdicts are remembered for remembered messages only: a
+                // message judged on its own (`one`) numbers its ids from 0
+                // too, and would overwrite a remembered message's verdict.
                 let p = if !missing {
                     let Some(p) = partial else { continue };
-                    if self.passage_verdict.len() >= MODEL_CACHE {
-                        self.passage_verdict.clear();
+                    if shared {
+                        if self.passage_verdict.len() >= MODEL_CACHE {
+                            self.passage_verdict.clear();
+                        }
+                        self.passage_verdict.insert(id, p);
                     }
-                    self.passage_verdict.insert(id, p);
                     p
-                } else if let Some(&p) = self.passage_verdict.get(&id) {
+                } else if let Some(&p) = self.passage_verdict.get(&id).filter(|_| shared) {
                     // Newly scrolled-in parts aren't scored yet: keep the
                     // verdict the message already had.
                     p
@@ -1869,7 +1975,7 @@ impl State {
                 scored += 1;
                 // Metadata only: which screen paragraphs became one message
                 // and the level it got, logged when that changes.
-                if places[group[0]].is_some() {
+                if shared {
                     let lvl = if p >= th { m.grade(p).min(2) as i8 } else { -1 };
                     let sig = (group.len(), n_words, lvl);
                     if self.passage_log.get(&id) != Some(&sig) {
@@ -2201,6 +2307,8 @@ impl State {
                     styles: b.styles,
                     sensitivity: self.opts.sensitivity,
                     note: cm.and_then(|c| c.note.clone()),
+                    // Only on text the model flagged (a card with a verdict).
+                    family: cm.and_then(|c| self.family.line(self.family_on, &c.joined)),
                 })
             });
             mk.card = card.clone();

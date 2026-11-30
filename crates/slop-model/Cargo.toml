@@ -18,3 +18,6 @@ unicode-normalization = "0.1"
 # Apple Accelerate BLAS for candle's CPU matmuls (macOS only). Off by default; the
 # benchmark (scripts/bench/mac) times it next to the default build.
 accelerate = ["candle-core/accelerate", "candle-nn/accelerate"]
+
+[dev-dependencies]
+slop-engine = { path = "../slop-engine" }

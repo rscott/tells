@@ -57,6 +57,17 @@ fn dark_mode() -> bool {
     super::win::apps_dark()
 }
 const BAR_HIT_PAD: f64 = 5.0;
+
+/// How far past a text line the pointer still counts as on its mark
+/// (above, below), in points, so pointing at the line drawn just under
+/// the text opens the card. The same as the extensions' hover areas.
+const UNDER_PAD: (f64, f64) = (2.0, 4.0);
+const MODEL_PAD_BELOW: f64 = 7.0;
+
+/// A line rect (top-left origin) grown by `above` and `below`.
+fn hover_area(r: Rect, above: f64, below: f64) -> Rect {
+    Rect::new(r.x, r.y - above, r.w, r.h + above + below)
+}
 const OPACITY: f64 = 0.9;
 
 /// A drawn mark with its hit rect (screen pixels).
@@ -448,7 +459,8 @@ impl Overlay for WinOverlay {
                         // Mild phrases: on the card only.
                         PhraseLine::None => continue,
                     };
-                    (shapes, sev_index(m.severity), m.rect)
+                    // The line sits under the text: the pointer on it counts.
+                    (shapes, sev_index(m.severity), hover_area(m.rect, UNDER_PAD.0 * scale, UNDER_PAD.1 * scale))
                 }
                 MarkKind::Bar => {
                     // Style bars: gray dots, never mistaken for a model flag.
@@ -472,7 +484,7 @@ impl Overlay for WinOverlay {
                             dots(Rect::new(m.rect.x, y, m.rect.w, (MODEL_DOT * scale).round().max(2.0)))
                         }
                     };
-                    (shapes, MODEL_INDEX, m.rect)
+                    (shapes, MODEL_INDEX, hover_area(m.rect, 0.0, MODEL_PAD_BELOW * scale))
                 }
                 MarkKind::ModelBar => {
                     // The "Left bar" style: one bar beside the paragraph,

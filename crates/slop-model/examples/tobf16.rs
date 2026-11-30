@@ -28,6 +28,10 @@ fn main() {
     t["dtype"] = "bf16".into();
     let label = t.get("label").and_then(|v| v.as_str()).unwrap_or("").to_string();
     t["label"] = format!("{label} (half size)").trim().to_string().into();
+    // The half-size copy of "Tells Base N" is "Tells Mini N".
+    if let Some(n) = t.get("name").and_then(|v| v.as_str()).and_then(|n| n.strip_prefix("Tells Base ")) {
+        t["name"] = format!("Tells Mini {n}").into();
+    }
     std::fs::write(dst.join("tells.json"), serde_json::to_string_pretty(&t).unwrap()).unwrap();
     println!("wrote {}", dst.display());
 }

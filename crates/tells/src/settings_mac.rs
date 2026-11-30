@@ -16,7 +16,7 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{NSObject, NSPoint, NSRect, NSSize, NSString};
 use slop_engine::Sensitivity;
-use slop_model::registry::{self, Pick};
+use slop_model::registry;
 
 use crate::shortcuts::{self, Action as Key, Shortcut};
 use crate::ui::{self, ModelChoice};
@@ -701,42 +701,35 @@ fn models(mtm: MainThreadMarker) -> Retained<NSView> {
     let entries = registry::list(&root);
     let sel = registry::selection(&root, &entries);
     p.heading("In use");
-    // Slides.
-    let slides: Vec<&registry::Entry> = entries.iter().filter(|e| e.serves("slide")).collect();
-    let mut items: Vec<String> = slides.iter().map(|e| e.title()).collect();
+    // One model for everything: decks get its slide head, other apps its
+    // message head.
+    // Tells Base and Mini first, then older versions.
+    let order = registry::picker_order(&entries);
+    let mut items: Vec<String> = order.iter().map(|e| e.title()).collect();
     items.push("None".into());
-    let i = sel
-        .slide
-        .as_ref()
-        .and_then(|n| slides.iter().position(|e| &e.name == n))
-        .unwrap_or(slides.len());
-    let names: Vec<String> = slides.iter().map(|e| e.name.clone()).collect();
+    let names: Vec<String> = order.iter().map(|e| e.name.clone()).collect();
+    let i = match registry::in_use(&sel) {
+        registry::InUse::Model(n) => names.iter().position(|m| *m == n).unwrap_or(names.len()),
+        registry::InUse::Off => names.len(),
+        registry::InUse::Mixed(a, b) => {
+            // An older two-model choice stays as it was until a new pick.
+            items.push(format!(
+                "{} for slides, {} elsewhere",
+                registry::display_name(&root, &a),
+                registry::display_name(&root, &b)
+            ));
+            names.len() + 1
+        }
+    };
     let pop = popup(mtm, &items, i, move |i| {
-        let c = ModelChoice::Slide(names.get(i).cloned());
+        if i > names.len() {
+            return;
+        }
+        let c = ModelChoice(names.get(i).cloned());
         ui::with_state(|u| ui::pick_model(u, c));
     });
-    p.row("Slides", &pop, 300.0);
-    // Other apps.
-    let others: Vec<&registry::Entry> = entries.iter().filter(|e| e.serves("message")).collect();
-    let mut items: Vec<String> = others.iter().map(|e| e.title()).collect();
-    items.push("Same as slides".into());
-    items.push("None".into());
-    let n = others.len();
-    let i = match &sel.message {
-        Pick::Model(m) => others.iter().position(|e| &e.name == m).unwrap_or(n),
-        Pick::UseSlide => n,
-        Pick::Off => n + 1,
-    };
-    let names: Vec<String> = others.iter().map(|e| e.name.clone()).collect();
-    let pop = popup(mtm, &items, i, move |i| {
-        let pick = match names.get(i) {
-            Some(m) => Pick::Model(m.clone()),
-            None if i == names.len() => Pick::UseSlide,
-            None => Pick::Off,
-        };
-        ui::with_state(|u| ui::pick_model(u, ModelChoice::Other(pick)));
-    });
-    p.row("Other apps", &pop, 300.0);
+    p.row("Model", &pop, 300.0);
+    p.note("Slides are judged by the model's slide-trained part, everything else by its message-trained part.");
     let show = button(mtm, "Show Models Folder", || {
         if let Some(root) = registry::root() {
             let dir = registry::models_dir(&root);
@@ -900,6 +893,12 @@ fn marks(mtm: MainThreadMarker) -> Retained<NSView> {
     });
     p.row("Hover", &c, 380.0);
     p.note("Off: click a mark or its bar to see why it was flagged. The browser extensions follow this too.");
+    let c = checkbox(mtm, "Name the AI family (experimental)", prefs.family_names, |v| {
+        ui::with_state(|u| ui::set_family_names(u, v))
+    });
+    p.row("AI family", &c, 380.0);
+    p.note(crate::why::FAMILY_NOTE);
+    p.note(&crate::why::family_status());
     p.heading("Underlines");
     let slider = unsafe {
         NSSlider::sliderWithValue_minValue_maxValue_target_action(prefs.thickness, 1.0, 4.0, None, None, mtm)

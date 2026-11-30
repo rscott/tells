@@ -101,6 +101,8 @@ pub fn group(places: &[Option<Place>]) -> Vec<Vec<usize>> {
 
 struct Line {
     key: u64,
+    /// Long enough to tie two views together.
+    anchors: bool,
     text: Redacted,
     /// First line of a paragraph.
     starts: bool,
@@ -124,8 +126,12 @@ pub struct Memory {
     tick: u64,
 }
 
-/// Messages remembered at most (least recently seen go first).
-const MAX_PASSAGES: usize = 48;
+/// Messages remembered at most (least recently seen go first). Every scan
+/// also brings interface text (sidebar names, buttons) that can't be tied
+/// to an earlier view and starts a new entry each time; with too few kept,
+/// those pushed out messages scrolled away a few seconds ago, which then
+/// came back judged on just the part on screen.
+const MAX_PASSAGES: usize = 256;
 /// Lines kept per message at most.
 const MAX_LINES: usize = 800;
 /// Chunks the model scores: at least this many words (as it was trained)...
@@ -206,6 +212,7 @@ impl Memory {
         // starts a paragraph isn't known from this view.
         let line_at = |v: usize, &(l, s): &(&str, bool)| Line {
             key: key(l),
+            anchors: words(l) >= ANCHOR_WORDS,
             text: Redacted::new(l.to_string()),
             starts: s,
             sure: v > 0,
@@ -266,7 +273,13 @@ impl Memory {
 
     fn evict(&mut self) {
         while self.passages.len() > MAX_PASSAGES {
-            let Some((&old, _)) = self.passages.iter().min_by_key(|(_, p)| p.used) else {
+            // Entries no later view can join (no line long enough to tie
+            // views together) go first, then the least recently seen.
+            let Some((&old, _)) = self
+                .passages
+                .iter()
+                .min_by_key(|(_, p)| (p.lines.iter().any(|l| l.anchors), p.used))
+            else {
                 return;
             };
             self.passages.remove(&old);
@@ -486,6 +499,26 @@ mod tests {
             &[0],
         ));
         assert_ne!(a, b);
+    }
+
+    #[test]
+    fn interface_text_doesnt_push_out_messages() {
+        let mut m = Memory::default();
+        let a = m.observe(&view(&MSG[..4], &[0, 1]));
+        // Many scans' worth of short interface lines that start new entries.
+        for i in 0..(MAX_PASSAGES * 3) {
+            let s = format!("Chat {i}");
+            m.observe(&view(&[s.as_str()], &[0]));
+        }
+        // A few other real messages come and go too.
+        for i in 0..(MAX_PASSAGES / 2) {
+            let s = format!("Another message number {i} about the plan");
+            m.observe(&view(&[s.as_str()], &[0]));
+        }
+        // Scrolled back to the first message: still remembered whole.
+        let b = m.observe(&view(&MSG[3..5], &[]));
+        assert_eq!(a, b);
+        assert_eq!(m.len(a), 5);
     }
 
     #[test]

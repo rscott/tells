@@ -325,6 +325,15 @@ pub struct Mark {
     pub card: Option<std::sync::Arc<WhyCard>>,
 }
 
+impl Mark {
+    /// Whether two marks open the same card (or, without one, the same
+    /// name and explanation): the same mark across two reads, wherever it
+    /// is drawn now. As the extensions compare hovered marks.
+    pub fn same_card(&self, other: &Mark) -> bool {
+        self.name == other.name && self.why == other.why && self.card.as_deref() == other.card.as_deref()
+    }
+}
+
 /// Color of one item in a "why" card.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ItemColor {
@@ -396,6 +405,10 @@ pub struct WhyCard {
     pub pills: Vec<String>,
     /// One more line, e.g. "Judged on the whole message (240 words)."
     pub note: Option<String>,
+    /// Experimental, when turned on in Settings: which AI family the text
+    /// sounds most like ("Sounds most like Claude."), or that it doesn't
+    /// point to one. Only on cards the model flagged.
+    pub family: Option<String>,
 }
 
 /// The card's last line, on every surface.

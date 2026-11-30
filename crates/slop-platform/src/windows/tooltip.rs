@@ -378,6 +378,11 @@ impl Tooltip {
             let h = text(&mut ops, &mut y0, odds, 2, p.quiet, pad, inner, true);
             y0 += h + px(8.0);
         }
+        if let Some(fam) = &card.family {
+            // Experimental family naming: its own line under the odds.
+            let h = text(&mut ops, &mut y0, fam, 1, p.text, pad, inner, true);
+            y0 += h + px(8.0);
+        }
         if !card.items.is_empty() {
             let h = text(&mut ops, &mut y0, "What tipped it", 0, p.text, pad, inner, false);
             y0 += h + px(4.0);

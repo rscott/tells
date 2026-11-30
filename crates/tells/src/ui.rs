@@ -22,7 +22,7 @@ use objc2_foundation::{
     NSArray, NSData, NSPoint, NSRect, NSSize, NSNotification, NSNotificationCenter, NSObjectProtocol, NSOperationQueue, NSString, NSURL,
 };
 use slop_engine::Sensitivity;
-use slop_model::registry::{self, Pick};
+use slop_model::registry;
 use slop_platform::macos::{ax, observer, AxEvent, DraftChip, MacOverlay, Tooltip, WhyPanel};
 use slop_platform::{Overlay, Rect};
 use tray_icon::menu::{
@@ -474,14 +474,15 @@ fn post_from_worker(o: Out) {
                 if DEBUG_SCROLL.load(Ordering::Relaxed) {
                     tlog!("show {} marks", marks.len());
                 }
-                ui.tooltip.hide();
-                ui.hover = None;
                 let marks: Vec<_> = if ui.prefs.bars {
                     marks
                 } else {
                     marks.into_iter().filter(|m| m.kind == slop_platform::MarkKind::Underline).collect()
                 };
+                let p = NSEvent::mouseLocation();
+                let before = ui.overlay.mark_at(p.x, p.y).map(|(_, pl)| pl.mark.clone());
                 ui.overlay.show(&marks);
+                keep_hover(ui, p, before);
                 crate::motion_mac::watch(
                     marks
                         .iter()
@@ -800,14 +801,11 @@ fn build_menu(trusted: bool, prefs: &prefs::Prefs) -> Menus {
     }
 }
 
-/// A model pick in Settings > Models.
+/// A model pick in Settings > Models: the version that judges
+/// everything (decks with its slide head, the rest with its message
+/// head), or none.
 #[derive(Clone)]
-pub(crate) enum ModelChoice {
-    /// Slide model version, or none.
-    Slide(Option<String>),
-    /// What other apps use.
-    Other(Pick),
-}
+pub(crate) struct ModelChoice(pub Option<String>);
 
 fn on_menu(id: MenuId) {
     with_ui(|ui| {
@@ -949,6 +947,15 @@ pub(crate) fn set_sensitivity(ui: &mut Ui, s: Sensitivity) {
     send(Cmd::Dirty { rewalk: true });
 }
 
+/// Experimental: name the AI family on flagged texts' why cards.
+pub(crate) fn set_family_names(ui: &mut Ui, on: bool) {
+    ui.prefs.family_names = on;
+    ui.prefs.save();
+    send(Cmd::FamilyNames(on));
+    // Rebuild the cards now rather than on the next change.
+    send(Cmd::Dirty { rewalk: false });
+}
+
 pub(crate) fn set_drafts(ui: &mut Ui, on: bool) {
     ui.drafts_on = on;
     ui.menus.drafts.set_checked(on);
@@ -1005,15 +1012,11 @@ pub(crate) fn set_app_hidden(ui: &mut Ui, bundle_id: String, hidden: bool) {
     send(Cmd::Dirty { rewalk: true });
 }
 
-/// Pick a model version for slides or for other apps.
+/// Pick the model version (for slides and other apps alike).
 pub(crate) fn pick_model(_ui: &mut Ui, c: ModelChoice) {
     if let Some(root) = registry::root() {
         let entries = registry::list(&root);
-        let mut sel = registry::selection(&root, &entries);
-        match c {
-            ModelChoice::Slide(n) => sel.slide = n,
-            ModelChoice::Other(p) => sel.message = p,
-        }
+        let sel = registry::select_one(c.0.as_ref().and_then(|n| entries.iter().find(|e| &e.name == n)));
         tlog!("models picked: slide={:?} other={:?}", sel.slide, sel.message);
         let _ = registry::save(&root, &sel);
     }
@@ -1148,6 +1151,9 @@ fn apply_ext_settings(ui: &mut Ui, c: &crate::ext_settings::Change) {
     }
     if let Some(d) = c.drafts.filter(|d| *d != ui.drafts_on) {
         set_drafts(ui, d);
+    }
+    if let Some(f) = c.family.filter(|f| *f != ui.prefs.family_names) {
+        set_family_names(ui, f);
     }
     if let Some(h) = c.look.as_ref().and_then(|l| l.hover).filter(|h| *h != ui.prefs.hover_cards) {
         set_hover_cards(ui, h);
@@ -1428,6 +1434,56 @@ fn chip_tick() {
     });
 }
 
+/// Whether the pointer is on the open "why" card (or just around it).
+fn on_card(ui: &Ui, p: NSPoint) -> bool {
+    ui.why
+        .frame()
+        .is_some_and(|f| Rect::new(f.x - 6.0, f.y - 6.0, f.w + 12.0, f.h + 12.0).contains(p.x, p.y))
+}
+
+/// Close the card after CARD_GRACE unless the pointer has reached it by
+/// then or moved onto a mark again.
+fn close_card_soon(ui: &Ui) {
+    if !ui.why.is_visible() {
+        return;
+    }
+    let token = ui.hover_token;
+    on_main_after(CARD_GRACE, move || {
+        with_ui(|ui| {
+            if ui.hover_token == token && !on_card(ui, NSEvent::mouseLocation()) {
+                ui.why.hide();
+            }
+        });
+    });
+}
+
+/// The marks were drawn again (a fresh read, about twice a second while
+/// the app is in front, mostly at the same places). A card that is open,
+/// or about to open, stays as long as the pointer is still on the same
+/// mark: only the hit rect follows the new position. Before, every redraw
+/// forgot the hovered mark, so a card waiting out HOVER_DELAY never
+/// opened while the pointer rested. As in the extensions, which keep the
+/// card across redraws.
+fn keep_hover(ui: &mut Ui, p: NSPoint, before: Option<slop_platform::Mark>) {
+    if ui.hover.is_none() || on_card(ui, p) {
+        return;
+    }
+    let now = ui.overlay.mark_at(p.x, p.y).map(|(h, pl)| (h, pl.mark.clone()));
+    match (now, before) {
+        (Some((hit, m)), Some(b)) if m.same_card(&b) => ui.hover = Some(hit),
+        // Click mode: the card stays until the next click.
+        _ if !ui.prefs.hover_cards => {}
+        // The pointer is off the mark now (the text moved under it): as if
+        // it had moved off.
+        _ => {
+            ui.tooltip.hide();
+            ui.hover = None;
+            ui.hover_token += 1;
+            close_card_soon(ui);
+        }
+    }
+}
+
 fn on_mouse_moved() {
     with_ui(|ui| {
         // Over the draft chip: its full label, at full strength.
@@ -1444,11 +1500,7 @@ fn on_mouse_moved() {
         }
         let p = NSEvent::mouseLocation();
         // On the card: keep it.
-        if ui
-            .why
-            .frame()
-            .is_some_and(|f| Rect::new(f.x - 6.0, f.y - 6.0, f.w + 12.0, f.h + 12.0).contains(p.x, p.y))
-        {
+        if on_card(ui, p) {
             return;
         }
         let hit = ui.overlay.mark_at(p.x, p.y).map(|(h, _)| h);
@@ -1461,22 +1513,7 @@ fn on_mouse_moved() {
         let token = ui.hover_token;
         if hit.is_none() {
             // Leave the card up briefly so the pointer can reach it.
-            if ui.why.is_visible() {
-                on_main_after(CARD_GRACE, move || {
-                    with_ui(|ui| {
-                        if ui.hover_token != token {
-                            return;
-                        }
-                        let p = NSEvent::mouseLocation();
-                        let on_card = ui.why.frame().is_some_and(|f| {
-                            Rect::new(f.x - 6.0, f.y - 6.0, f.w + 12.0, f.h + 12.0).contains(p.x, p.y)
-                        });
-                        if !on_card {
-                            ui.why.hide();
-                        }
-                    });
-                });
-            }
+            close_card_soon(ui);
             return;
         }
         on_main_after(HOVER_DELAY, move || {
@@ -1486,6 +1523,9 @@ fn on_mouse_moved() {
                 }
                 let p = NSEvent::mouseLocation();
                 if ui.overlay.mark_at(p.x, p.y).map(|(h, _)| h) != ui.hover {
+                    // Not on it any more without a move (faded, redrawn
+                    // elsewhere): the next move over a mark starts over.
+                    ui.hover = None;
                     return;
                 }
                 open_card_at(ui, p, false);

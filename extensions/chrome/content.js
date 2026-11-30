@@ -550,7 +550,7 @@
             font:12px/1.35 -apple-system,system-ui,sans-serif;box-shadow:0 8px 28px rgb(0 0 0 / .25);border:0.5px solid rgb(128 128 128 / .4);}
       .card h4{margin:0 0 6px;font-size:14px;font-weight:600}
       .card .track{height:8px;border-radius:4px;background:rgb(128 128 128 / .2);overflow:hidden} .card .track i{display:block;height:100%;border-radius:4px}
-      .card .odds{opacity:.7;margin:0 0 8px} .card h4 .line{display:inline-block;width:28px;height:0;margin-left:10px;vertical-align:middle;border-bottom:2.5px solid var(--tm)}
+      .card .odds{opacity:.7;margin:0 0 8px} .card .family{font-weight:500;margin:0 0 8px} .card h4 .line{display:inline-block;width:28px;height:0;margin-left:10px;vertical-align:middle;border-bottom:2.5px solid var(--tm)}
       .card h4 .line.dotted{border-bottom:2px dotted var(--tm)}
       .card h4 .line.upright{width:3px;height:14px;border:0;background:var(--tm)} .card h4 .line.upright.dotted{background:repeating-linear-gradient(to bottom,var(--tm) 0 3px,transparent 3px 6px)}
       .card h5{margin:0 0 4px;font-size:12px;font-weight:600}
@@ -1097,6 +1097,8 @@
     // A sample of the model's line beside the title, as under the text.
     if (c.line) add("i", "line " + c.line + (look.style === "bar" ? " upright" : ""), null, h4);
     if (c.odds) add("div", "odds", c.odds);
+    // Experimental family naming, when turned on in the Tells app.
+    if (c.family) add("div", "family", c.family);
     if (c.items && c.items.length) {
       add("h5", "", "What tipped it");
       // One reason is the whole score: no share to show.

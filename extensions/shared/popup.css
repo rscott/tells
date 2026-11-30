@@ -51,3 +51,4 @@ input[type=checkbox]:checked::after { left: 22px; }
 button:not(:disabled), .item, label.row { cursor: pointer; }
 /* No pointer to hover with (the iPhone): a tap always opens the card. */
 @media (hover: none) { .hover-row { display: none; } }
+.tag { font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--mute); border: 1px solid currentColor; border-radius: 4px; padding: 0 4px; margin-left: 4px; vertical-align: 2px; }

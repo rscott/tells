@@ -55,6 +55,8 @@ pub struct Inputs {
     pub styles: Vec<(String, f32)>,
     pub sensitivity: Sensitivity,
     pub note: Option<String>,
+    /// The family line (see [`WhyCard::family`]); only kept with a model verdict.
+    pub family: Option<String>,
 }
 
 pub fn sens_word(s: Sensitivity) -> &'static str {
@@ -189,8 +191,87 @@ pub fn build(i: Inputs) -> Option<Arc<WhyCard>> {
         odds,
         items,
         pills,
+        family: i.family.filter(|_| with_model),
         note: i.note,
     }))
+}
+
+/// Experimental family naming for the why card: loads the newest family
+/// model (`<support folder>/family/<name>/`) the first time it's needed
+/// while the setting is on, drops it when the setting goes off, and keeps
+/// each text's line by hash (pages and apps rescan often). Only ever asked
+/// about text the detection model flagged.
+#[derive(Default)]
+pub struct FamilyNamer {
+    model: Option<slop_model::family::FamilyModel>,
+    /// A load was tried (found nothing or failed): don't retry every scan.
+    tried: bool,
+    lines: HashMap<u64, String>,
+}
+
+/// What the setting does, under its switch on every surface.
+#[allow(dead_code)] // the apps' settings windows
+pub const FAMILY_NOTE: &str = "On a flagged paragraph\u{2019}s card, says whether it sounds most like Claude, ChatGPT \
+     or Gemini. It names one only when it\u{2019}s fairly sure (right about 9 times in 10 in tests); otherwise \
+     the card says the style doesn\u{2019}t point to one model. Uses a second local model, Tells Family, so it \
+     takes more memory while on. The browser extensions follow this too.";
+
+/// The installed family model's name ("Tells Family 1"), if one is
+/// installed.
+#[allow(dead_code)] // the apps' settings windows
+pub fn family_model_name() -> Option<String> {
+    let dir = slop_model::registry::root().and_then(|r| slop_model::family::FamilyModel::find(&r))?;
+    Some(slop_model::family::display_name(&dir))
+}
+
+/// What Settings says under the switch about the family model.
+#[allow(dead_code)] // the apps' settings windows
+pub fn family_status() -> String {
+    match family_model_name() {
+        Some(n) => format!("Uses {n}."),
+        None => "Tells Family isn\u{2019}t installed on this computer yet, so cards won\u{2019}t show it.".into(),
+    }
+}
+
+/// Family lines kept, at most.
+const FAMILY_CACHE: usize = 2000;
+
+impl FamilyNamer {
+    /// The card's family line for `text`, or `None` when the setting is
+    /// off or no family model is installed.
+    pub fn line(&mut self, on: bool, text: &str) -> Option<String> {
+        if !on {
+            if self.model.is_some() || self.tried {
+                *self = Self::default();
+            }
+            return None;
+        }
+        if !self.tried {
+            self.tried = true;
+            let dir = slop_model::registry::root().and_then(|r| slop_model::family::FamilyModel::find(&r));
+            self.model = dir.and_then(|d| slop_model::family::FamilyModel::load(&d).ok());
+        }
+        let m = self.model.as_ref()?;
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        text.hash(&mut h);
+        let k = h.finish();
+        if let Some(l) = self.lines.get(&k) {
+            return Some(l.clone());
+        }
+        let line = m.guess(text).ok()?.line();
+        if self.lines.len() >= FAMILY_CACHE {
+            self.lines.clear();
+        }
+        self.lines.insert(k, line.clone());
+        Some(line)
+    }
+
+    /// Look for a newly installed family model on the next use.
+    #[allow(dead_code)]
+    pub fn reload(&mut self) {
+        *self = Self::default();
+    }
 }
 
 /// The robot's verdict for a flagged text: Likely AI from the model's
@@ -329,8 +410,10 @@ mod tests {
             styles: vec![("even sentence lengths".into(), 1.0)],
             sensitivity: Sensitivity::Normal,
             note: None,
+            family: Some("Sounds most like Claude.".into()),
         })
         .unwrap();
+        assert_eq!(c.family.as_deref(), Some("Sounds most like Claude."));
         assert_eq!(c.title, "Likely AI");
         assert_eq!(c.line, Some(LineStyle::Solid));
         assert_eq!(c.items[0].2, ItemColor::Model);

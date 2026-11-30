@@ -35,6 +35,8 @@ use crate::{TextSnapshot, TextSource};
 const MAX_NODES: usize = 1500;
 const MAX_WALK: Duration = Duration::from_millis(150);
 const MAX_DEPTH: usize = 40;
+/// Elements of one document read from its element tree, at most.
+const MAX_TREE_NODES: usize = 20_000;
 /// Longest text read from one range (UTF-16 units), and in total.
 const MAX_CHARS: i32 = 200_000;
 const MAX_TOTAL_BYTES: usize = 400_000;
@@ -137,6 +139,11 @@ pub struct Stats {
     /// Every text field was read through the visible ranges kept from an
     /// earlier read (an edit-only rescan), not asked for them again.
     pub ranges_reused: bool,
+    /// Documents read from their element tree (see `tree_apps`).
+    pub tree_docs: usize,
+    /// This read found a document's visible ranges slow and switched the
+    /// app's documents to element-tree reads.
+    pub switched_to_tree: bool,
 }
 
 /// How a provider counts characters when moving a text range: UTF-16
@@ -203,6 +210,49 @@ enum Target {
     /// A paragraph of OCR lines: (index into the page's lines, UTF-16
     /// range of that line in the paragraph text).
     Ocr { lines: Vec<(usize, Range<usize>)> },
+    /// A paragraph of a document read from its element tree: its text
+    /// elements, placed through the document's text pattern.
+    Tree {
+        pattern: IUIAutomationTextPattern,
+        pieces: Vec<TreePiece>,
+        clip: Rect,
+    },
+}
+
+/// One text element of a paragraph read from a document's element tree.
+struct TreePiece {
+    el: IUIAutomationElement,
+    /// UTF-16 offsets of its text in the paragraph.
+    u: Range<usize>,
+    frame: Rect,
+    /// Its text has characters outside the Basic Multilingual Plane, where
+    /// a provider may count characters as scalars rather than UTF-16 units.
+    astral: bool,
+}
+
+/// Paragraph under construction from a document's text elements.
+#[derive(Default)]
+struct TreeBuild {
+    text: String,
+    u16_len: usize,
+    pieces: Vec<TreePiece>,
+    /// Right edge of the element the paragraph belongs to.
+    right: Option<f64>,
+}
+
+impl TreeBuild {
+    /// End the paragraph's current line (a `<br>`, or a run that starts a
+    /// new visual line), dropping trailing blanks.
+    fn hard_break(&mut self) {
+        if self.text.is_empty() || self.text.ends_with('\n') {
+            return;
+        }
+        let trimmed = self.text.trim_end_matches([' ', '\t']).len();
+        self.u16_len -= self.text.len() - trimmed;
+        self.text.truncate(trimmed);
+        self.text.push('\n');
+        self.u16_len += 1;
+    }
 }
 
 /// A text-pattern element found by the last walk.
@@ -212,6 +262,8 @@ struct Field {
     clip: Rect,
     /// A document: split into paragraphs. Otherwise an edit field.
     document: bool,
+    /// A document read from its element tree rather than its visible ranges.
+    tree: bool,
     /// Its visible ranges from the last full read, each with whether it
     /// starts a paragraph (asked only when needed). Kept until the next walk:
     /// see [`WinTextSource::read_found`].
@@ -243,6 +295,8 @@ struct Label {
 struct Uia {
     ua: IUIAutomation,
     cache: IUIAutomationCacheRequest,
+    /// A document's whole element tree in one call (see `read_tree`).
+    tree_cache: IUIAutomationCacheRequest,
     view: IUIAutomationCondition,
 }
 
@@ -269,7 +323,27 @@ impl Uia {
                 cache.AddProperty(p).ok()?;
             }
             let view = ua.ControlViewCondition().ok()?;
-            Some(Self { ua, cache, view })
+            // The raw view keeps every container, as the Mac's AX tree
+            // does, so text elements group into the same paragraphs.
+            let tree_cache = ua.CreateCacheRequest().ok()?;
+            for p in [
+                UIA_ControlTypePropertyId,
+                UIA_BoundingRectanglePropertyId,
+                UIA_IsPasswordPropertyId,
+                UIA_NamePropertyId,
+                UIA_IsTextPatternAvailablePropertyId,
+                UIA_HeadingLevelPropertyId,
+            ] {
+                tree_cache.AddProperty(p).ok()?;
+            }
+            tree_cache.SetTreeScope(TreeScope_Subtree).ok()?;
+            tree_cache.SetTreeFilter(&ua.RawViewCondition().ok()?).ok()?;
+            Some(Self {
+                ua,
+                cache,
+                tree_cache,
+                view,
+            })
         }
     }
 }
@@ -397,6 +471,15 @@ pub struct WinTextSource {
     slow_apps: std::collections::HashSet<i32>,
     /// Full reads in a row with a slow call.
     slow_strikes: u32,
+    /// Apps (pids) whose documents answer visible ranges slowly (Chromium
+    /// answers on its UI thread, ~0.9 s for a long chat in an Electron app):
+    /// their documents are read from their element tree instead, fetched in
+    /// one call, the way the Mac reads web pages. Only if that is slow too
+    /// does the app go to screenshots.
+    tree_apps: std::collections::HashSet<i32>,
+    /// Element-tree reads in a row that found text in a document but no
+    /// text elements holding it.
+    tree_misses: u32,
     /// The Tells browser extension is active in this browser: leave web
     /// pages to it (except canvas pages like Google Docs, which need OCR).
     extension_covers: bool,
@@ -417,6 +500,13 @@ fn bool_prop(el: &IUIAutomationElement, id: UIA_PROPERTY_ID) -> bool {
         .ok()
         .and_then(|v| bool::try_from(&v).ok())
         .unwrap_or(false)
+}
+
+fn is_heading(el: &IUIAutomationElement) -> bool {
+    unsafe { el.GetCachedPropertyValue(UIA_HeadingLevelPropertyId) }
+        .ok()
+        .and_then(|v| i32::try_from(&v).ok())
+        .is_some_and(|l| l > HeadingLevel_None.0 && l <= HeadingLevel9.0)
 }
 
 fn intersect(a: &Rect, b: &Rect) -> Option<Rect> {
@@ -524,6 +614,8 @@ impl WinTextSource {
             remote: false,
             slow_apps: Default::default(),
             slow_strikes: 0,
+            tree_apps: Default::default(),
+            tree_misses: 0,
             extension_covers: false,
             web_deck: None,
             pinned: None,
@@ -546,6 +638,15 @@ impl WinTextSource {
         self.stale = true;
     }
 
+    /// Dev tools: read the app's documents from their element tree from
+    /// the start (as after a slow visible-ranges read).
+    pub fn read_documents_by_tree(&mut self) {
+        if let Some(p) = self.pid {
+            self.tree_apps.insert(p);
+            self.stale = true;
+        }
+    }
+
     /// The foreground app changed.
     pub fn set_app(&mut self, pid: i32, app_id: &str) {
         if self.pid != Some(pid) {
@@ -553,6 +654,7 @@ impl WinTextSource {
         }
         self.remote = remote_display(app_id);
         self.slow_strikes = 0;
+        self.tree_misses = 0;
         self.pid = Some(pid);
         self.stale = true;
     }
@@ -609,7 +711,9 @@ impl WinTextSource {
     /// Visible area holding a text element (`None` for screenshot reads).
     pub fn target_clip(&self, target: usize) -> Option<Rect> {
         match self.targets.get(target)? {
-            Target::Range { clip, .. } | Target::Label { clip, .. } => Some(*clip),
+            Target::Range { clip, .. } | Target::Label { clip, .. } | Target::Tree { clip, .. } => {
+                Some(*clip)
+            }
             Target::Ocr { .. } => None,
         }
     }
@@ -626,6 +730,12 @@ impl WinTextSource {
                     .collect()
             }
             Target::Label { rect, .. } => vec![*rect],
+            // As on the Mac: the frames of its text elements.
+            Target::Tree { pieces, .. } => pieces
+                .iter()
+                .map(|p| p.frame)
+                .filter(|f| !f.is_empty())
+                .collect(),
             Target::Range {
                 pieces,
                 field: false,
@@ -869,6 +979,7 @@ impl WinTextSource {
         }
         self.labels.clear();
         let covers = self.extension_covers;
+        let tree_app = self.pid.is_some_and(|p| self.tree_apps.contains(&p));
         let Some(u) = self.uia() else { return };
         let (ua, cache, view) = (u.ua.clone(), u.cache.clone(), u.view.clone());
         let t0 = Instant::now();
@@ -876,6 +987,10 @@ impl WinTextSource {
         let mut fields = Vec::new();
         let mut labels = Vec::new();
         let mut covered = false;
+        // Web pages the extension draws in. A focused text box inside one
+        // is read first (before the walk reaches the page), so it's dropped
+        // at the end rather than here.
+        let mut covered_docs: Vec<Rect> = Vec::new();
         unsafe {
             let Ok(root) = ua.ElementFromHandleBuildCache(hwnd, &cache) else {
                 self.stats.window_failed = true;
@@ -931,6 +1046,7 @@ impl WinTextSource {
                     }
                     if document && covers {
                         covered = true;
+                        covered_docs.push(here);
                         continue;
                     }
                     if let Ok(p) =
@@ -951,6 +1067,7 @@ impl WinTextSource {
                             pattern: p,
                             clip: here,
                             document,
+                            tree: document && tree_app,
                             ranges: None,
                         });
                     }
@@ -975,14 +1092,19 @@ impl WinTextSource {
                 }
             }
         }
-        // A document's text includes the fields inside it: drop fields that
-        // sit within a document that is read.
+        // A document's visible ranges include the fields inside it: drop
+        // fields that sit within a document read that way. A document read
+        // from its element tree leaves its fields out and reads them as
+        // fields, as the Mac does.
         let docs: Vec<Rect> = fields
             .iter()
-            .filter(|f| f.document)
+            .filter(|f| f.document && !f.tree)
             .map(|f| f.clip)
             .collect();
         fields.retain(|f| f.document || !docs.iter().any(|d| inside(&f.clip, d)));
+        // The extension marks and checks the boxes in its pages itself.
+        fields.retain(|f| !covered_docs.iter().any(|d| centered_in(&f.clip, d)));
+        labels.retain(|l| !covered_docs.iter().any(|d| centered_in(&l.clip, d)));
         labels.retain(|l| !docs.iter().any(|d| inside(&l.rect, d)));
         st.fields = fields.len();
         st.covered = covered && fields.is_empty() && labels.is_empty();
@@ -1026,6 +1148,201 @@ impl WinTextSource {
         }
     }
 
+    /// Read document `fi` from its element tree, the way the Mac reads a
+    /// web page: one cached fetch of the whole tree, then text elements
+    /// grouped into paragraphs by their nearest ancestor that isn't a link
+    /// or text run, with a line break where a `<br>` is or a run starts a
+    /// new visual line. Elements whose frame misses the document's visible
+    /// area are skipped with everything inside them. Text boxes inside are
+    /// added as fields of their own. Gives the fetch's time and whether the
+    /// tree holds any text elements at all (a web page does; a document
+    /// that draws its own text has none to read this way).
+    fn read_tree(
+        &mut self,
+        fi: usize,
+        out: &mut Vec<TextSnapshot>,
+        bytes: &mut usize,
+        blocks: &mut usize,
+    ) -> Option<(Duration, bool)> {
+        let u = self.uia.as_ref()?;
+        let f = &self.fields[fi];
+        let (clip, pattern) = (f.clip, f.pattern.clone());
+        let t = Instant::now();
+        let root = unsafe { f.el.BuildUpdatedCache(&u.tree_cache) }.ok()?;
+        let took = t.elapsed();
+        // Paragraphs keyed by the walk index of their block-level parent.
+        let mut paras: Vec<(usize, TreeBuild)> = Vec::new();
+        let mut edits: Vec<(IUIAutomationElement, Rect)> = Vec::new();
+        let mut stack = vec![(root, 0usize, usize::MAX)];
+        // Right edge of each element walked (by walk index), for telling a
+        // wrapped line from a hard break in the paragraphs inside it.
+        let mut rights: Vec<f64> = Vec::new();
+        // Control type of each element walked, by walk index.
+        let mut types: Vec<UIA_CONTROLTYPE_ID> = Vec::new();
+        let mut nodes = 0usize;
+        let mut texts = 0usize;
+        unsafe {
+            while let Some((el, depth, parent)) = stack.pop() {
+                let me = nodes;
+                nodes += 1;
+                if nodes > MAX_TREE_NODES || *bytes > MAX_TOTAL_BYTES {
+                    break;
+                }
+                let ct = el.CachedControlType().unwrap_or_default();
+                let kids = el.GetCachedChildren().ok();
+                let n_kids = kids.as_ref().and_then(|k| k.Length().ok()).unwrap_or(0);
+                if ct == UIA_TextControlTypeId && n_kids == 0 {
+                    texts += 1;
+                }
+                let frame = el
+                    .CachedBoundingRectangle()
+                    .map(win::to_rect)
+                    .unwrap_or_default();
+                rights.push(frame.max_x());
+                types.push(ct);
+                if depth > 0 {
+                    // Out of view or collapsed: nothing in here shows.
+                    if frame.is_empty() || visually_hidden(&frame) || !frame.intersects(&clip) {
+                        continue;
+                    }
+                    if skipped(ct) || el.CachedIsPassword().map(|b| b.as_bool()).unwrap_or(false)
+                    {
+                        continue;
+                    }
+                }
+                if depth > 0
+                    && ct == UIA_EditControlTypeId
+                    && bool_prop(&el, UIA_IsTextPatternAvailablePropertyId)
+                {
+                    if let Some(here) = intersect(&frame, &clip) {
+                        edits.push((el.clone(), here));
+                    }
+                    continue;
+                }
+                // A text run (a heading or a time holds runs of its own).
+                if ct == UIA_TextControlTypeId && n_kids == 0 {
+                    let text = clean(&el.CachedName().map(|s| s.to_string()).unwrap_or_default());
+                    // A list item's marker ("•", "1.") is drawn by the page,
+                    // not written: the Mac's tree leaves it out (a list
+                    // marker, not text), so leave it out here too.
+                    let starts = paras
+                        .iter()
+                        .rev()
+                        .find(|(k, _)| *k == parent)
+                        .is_none_or(|(_, b)| b.text.is_empty());
+                    if starts
+                        && types.get(parent) == Some(&UIA_ListItemControlTypeId)
+                        && list_marker(&text)
+                    {
+                        continue;
+                    }
+                    let b = match paras.iter_mut().rev().find(|(k, _)| *k == parent) {
+                        Some((_, b)) => b,
+                        None => {
+                            if text.trim().is_empty() {
+                                continue;
+                            }
+                            let right = rights.get(parent).copied().filter(|r| *r > 0.0);
+                            paras.push((parent, TreeBuild { right, ..Default::default() }));
+                            &mut paras.last_mut().expect("just pushed").1
+                        }
+                    };
+                    if text.trim().is_empty() {
+                        // A line break (<br>) is a run of just "\n".
+                        if text.contains('\n') {
+                            b.hard_break();
+                        }
+                        continue;
+                    }
+                    *bytes += text.len();
+                    if !b.text.is_empty()
+                        && !b.text.ends_with('\n')
+                        && tree_starts_new_line(&pattern, &b.pieces, &el, frame, b.right, &text)
+                    {
+                        b.hard_break();
+                    } else if !b.text.is_empty()
+                        && !b.text.ends_with(char::is_whitespace)
+                        && !text.starts_with(char::is_whitespace)
+                    {
+                        // Keep words apart when runs don't carry their own spaces.
+                        b.text.push(' ');
+                        b.u16_len += 1;
+                    }
+                    let n16 = text.encode_utf16().count();
+                    b.pieces.push(TreePiece {
+                        el: el.clone(),
+                        u: b.u16_len..b.u16_len + n16,
+                        frame,
+                        astral: text.chars().any(|c| c.len_utf16() == 2),
+                    });
+                    b.text.push_str(&text);
+                    b.u16_len += n16;
+                    continue;
+                }
+                if depth >= MAX_DEPTH {
+                    continue;
+                }
+                // A link, or a text element holding runs (bold, code, a
+                // time), sits inside a sentence and joins the parent's
+                // paragraph. A heading holds runs too but is its own.
+                let block = if ct == UIA_HyperlinkControlTypeId
+                    || (ct == UIA_TextControlTypeId && !is_heading(&el))
+                {
+                    parent
+                } else {
+                    me
+                };
+                if let Some(k) = kids {
+                    // Reverse so the stack pops children in document order.
+                    for i in (0..n_kids).rev() {
+                        if let Ok(c) = k.GetElement(i) {
+                            stack.push((c, depth + 1, block));
+                        }
+                    }
+                }
+            }
+        }
+        // Paragraphs in document order (the order their first run was seen).
+        for (_, b) in paras {
+            if b.pieces.is_empty() {
+                continue;
+            }
+            *blocks += 1;
+            let len = b.text.len();
+            self.targets.push(Target::Tree {
+                pattern: pattern.clone(),
+                pieces: b.pieces,
+                clip,
+            });
+            out.push(TextSnapshot {
+                text: Redacted::new(b.text),
+                visible: 0..len,
+                target: self.targets.len() - 1,
+            });
+        }
+        self.stats.nodes += nodes;
+        // Text boxes inside the page, read as fields (the one being typed
+        // in may already be one, found by the walk).
+        for (el, here) in edits {
+            if self.fields.iter().any(|f| f.clip == here) {
+                continue;
+            }
+            let Ok(p) = (unsafe { el.GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId) })
+            else {
+                continue;
+            };
+            self.fields.push(Field {
+                el,
+                pattern: p,
+                clip: here,
+                document: false,
+                tree: false,
+                ranges: None,
+            });
+        }
+        Some((took, texts > 0))
+    }
+
     /// Read the text of the elements found by the last walk.
     ///
     /// Asking a browser for its visible ranges is the costly call: Chromium
@@ -1044,12 +1361,45 @@ impl WinTextSource {
         let mut blocks = 0usize;
         let mut reused = !self.fields.is_empty();
         let mut slowest = Duration::ZERO;
+        // Documents read from their element tree: fetched whole each read
+        // (one call, tens of milliseconds), so never "reused".
+        let mut tree_docs = 0usize;
+        let mut tree_empty = false;
+        for fi in 0..self.fields.len() {
+            if !self.fields[fi].tree {
+                continue;
+            }
+            reused = false;
+            tree_docs += 1;
+            let read = self.read_tree(fi, &mut out, &mut bytes, &mut blocks);
+            if let Some((took, _)) = read {
+                slowest = slowest.max(took);
+            }
+            // Text in the document but no text elements to read it from
+            // (a page still loading has neither).
+            if !read.is_some_and(|(_, has_text)| has_text)
+                && !unsafe { empty_document(&self.fields[fi].pattern) }
+            {
+                tree_empty = true;
+            }
+        }
+        self.tree_misses = if tree_empty { self.tree_misses + 1 } else { 0 };
+        // A document whose visible ranges took too long this read.
+        let mut slow_doc = false;
         for f in &mut self.fields {
+            if f.tree {
+                continue;
+            }
             if f.ranges.is_none() {
                 reused = false;
                 let t = Instant::now();
                 f.ranges = visible_ranges(&f.pattern);
-                slowest = slowest.max(t.elapsed());
+                let took = t.elapsed();
+                if f.document && took > SLOW_CALL {
+                    slow_doc = true;
+                } else {
+                    slowest = slowest.max(took);
+                }
             }
             let Some(ranges) = f.ranges.as_mut() else {
                 continue;
@@ -1153,6 +1503,26 @@ impl WinTextSource {
             }
         }
         self.stats.ranges_reused = reused;
+        self.stats.tree_docs = tree_docs;
+        if let Some(pid) = self.pid {
+            if slow_doc && !self.tree_apps.contains(&pid) {
+                // Read its documents from their element tree from now on,
+                // as the Mac reads web pages; this read's ranges stand.
+                self.tree_apps.insert(pid);
+                self.stats.switched_to_tree = true;
+                self.stale = true;
+            } else if slow_doc || (tree_docs > 0 && self.tree_misses >= SLOW_STRIKES) {
+                // Slow, and its documents' trees hold no text elements to
+                // read instead (not a web page): read it by screenshot, as
+                // a slow app was before.
+                self.tree_misses = 0;
+                self.tree_apps.remove(&pid);
+                self.slow_apps.insert(pid);
+                self.stats.switched_to_ocr = true;
+                self.stale = true;
+                self.slow_strikes = 0;
+            }
+        }
         if !reused {
             // An app that takes this long to say what's visible holds its
             // UI thread, and the user's key presses and scrolling, for that
@@ -1383,6 +1753,161 @@ fn utf16_slice(s: &str, r: Range<usize>) -> &str {
     &s[a.min(b)..b]
 }
 
+/// A box this small hides what's inside it (screen-reader-only text). The
+/// Mac's limit is 1.5 points; these are physical pixels.
+fn visually_hidden(f: &Rect) -> bool {
+    f.w <= 3.0 && f.h <= 3.0
+}
+
+/// Screen rect of the first or last character of text element `el`.
+unsafe fn char_rect(
+    pattern: &IUIAutomationTextPattern,
+    el: &IUIAutomationElement,
+    last: bool,
+) -> Option<Rect> {
+    let r = pattern.RangeFromChild(el).ok()?;
+    if last {
+        r.MoveEndpointByRange(TextPatternRangeEndpoint_Start, &r, TextPatternRangeEndpoint_End)
+            .ok()?;
+        r.MoveEndpointByUnit(TextPatternRangeEndpoint_Start, TextUnit_Character, -1)
+            .ok()?;
+    } else {
+        r.MoveEndpointByRange(TextPatternRangeEndpoint_End, &r, TextPatternRangeEndpoint_Start)
+            .ok()?;
+        r.MoveEndpointByUnit(TextPatternRangeEndpoint_End, TextUnit_Character, 1)
+            .ok()?;
+    }
+    range_rects(&r).into_iter().find(|b| !b.is_empty())
+}
+
+/// Line rects of UTF-16 offsets `a..b` of a text element's text. A run with
+/// characters outside the BMP is read back to tell whether the provider
+/// counts UTF-16 units or scalars.
+unsafe fn tree_span_rects(
+    pattern: &IUIAutomationTextPattern,
+    p: &TreePiece,
+    a: usize,
+    b: usize,
+    text: &str,
+) -> Vec<Rect> {
+    let Ok(whole) = pattern.RangeFromChild(&p.el) else {
+        return Vec::new();
+    };
+    let span = |a: usize, b: usize| -> Option<IUIAutomationTextRange> {
+        let r = whole.Clone().ok()?;
+        r.MoveEndpointByRange(TextPatternRangeEndpoint_End, &r, TextPatternRangeEndpoint_Start)
+            .ok()?;
+        r.MoveEndpointByUnit(TextPatternRangeEndpoint_End, TextUnit_Character, b as i32)
+            .ok()?;
+        r.MoveEndpointByUnit(TextPatternRangeEndpoint_Start, TextUnit_Character, a as i32)
+            .ok()?;
+        Some(r)
+    };
+    if !p.astral {
+        return span(a, b).map(|r| range_rects(&r)).unwrap_or_default();
+    }
+    // Scalar offsets of the same span, from the element's own text.
+    let name = p.el.CachedName().map(|s| clean(&s.to_string())).unwrap_or_default();
+    let scalar = |u: usize| {
+        let mut n16 = 0;
+        let mut n = 0;
+        for c in name.chars() {
+            if n16 >= u {
+                break;
+            }
+            n16 += c.len_utf16();
+            n += 1;
+        }
+        n
+    };
+    let want: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+    let mut first = None;
+    for (x, y) in [(a, b), (scalar(a), scalar(b))] {
+        let Some(r) = span(x, y) else { continue };
+        let got: String = r
+            .GetText((y - x + 16) as i32)
+            .map(|s| s.to_string())
+            .unwrap_or_default()
+            .chars()
+            .filter(|c| !c.is_whitespace() && *c != '\u{fffc}')
+            .collect();
+        if got == want {
+            return range_rects(&r);
+        }
+        first.get_or_insert(r);
+    }
+    first.map(|r| range_rects(&r)).unwrap_or_default()
+}
+
+/// Does a text run start a new visual line? The Mac's test, positions
+/// only: a one-line run's box sits below the previous run and back at (or
+/// left of) where that one started. A wrapped run's box spans the full
+/// width from its second line, so its first glyph decides instead.
+fn tree_starts_new_line(
+    pattern: &IUIAutomationTextPattern,
+    pieces: &[TreePiece],
+    el: &IUIAutomationElement,
+    f: Rect,
+    right: Option<f64>,
+    text: &str,
+) -> bool {
+    if f.is_empty() {
+        return false;
+    }
+    let Some(prev) = pieces.last() else { return false };
+    let pf = prev.frame;
+    if pf.is_empty() {
+        return false;
+    }
+    let line_h = pieces
+        .iter()
+        .map(|p| p.frame.h)
+        .filter(|h| *h > 0.0)
+        .fold(f64::MAX, f64::min);
+    let last = || unsafe { char_rect(pattern, &prev.el, true) };
+    let prev_end = if f.h < 1.6 * line_h {
+        if !(f.y >= pf.max_y() - 2.0 && f.x <= pf.x + 4.0) {
+            return false;
+        }
+        // A one-line run ends where its box does.
+        if pf.h < 1.6 * line_h {
+            pf.max_x()
+        } else {
+            last().map_or(pf.max_x(), |r| r.max_x())
+        }
+    } else {
+        if f.max_y() <= pf.max_y() + 2.0 {
+            return false;
+        }
+        match (last(), unsafe { char_rect(pattern, el, false) }) {
+            (Some(last), Some(first)) if first.y >= last.max_y() - 2.0 && first.x < last.x => {
+                last.max_x()
+            }
+            _ => return false,
+        }
+    };
+    // On a new line only because the line before it wrapped: not a break.
+    !right.is_some_and(|r| crate::geometry::wrapped_onto(prev_end, r, text, line_h.min(f.h)))
+}
+
+/// Text that is only a list marker: a bullet glyph, or a number or letter
+/// with "." or ")" ("1.", "iv)", "b.").
+fn list_marker(text: &str) -> bool {
+    let t = text.trim();
+    let mut cs = t.chars();
+    match (cs.next(), cs.next()) {
+        (Some('•' | '◦' | '▪' | '‣' | '·' | '–' | '-' | '*' | '○' | '■' | '□'), None) => true,
+        _ => {
+            let Some(body) = t.strip_suffix(['.', ')']) else { return false };
+            !body.is_empty()
+                && body.chars().count() <= 4
+                && (body.chars().all(|c| c.is_ascii_digit())
+                    || (body.chars().count() <= 2 && body.chars().all(|c| c.is_ascii_alphabetic()))
+                    || body.chars().all(|c| "ivxlcIVXLC".contains(c)))
+        }
+    }
+}
+
 /// A document whose whole text is blank (a frame around another document).
 unsafe fn empty_document(p: &IUIAutomationTextPattern) -> bool {
     let Ok(range) = p.DocumentRange() else {
@@ -1405,6 +1930,13 @@ fn inside(a: &Rect, b: &Rect) -> bool {
         && a.y >= b.y - 1.0
         && a.max_x() <= b.max_x() + 1.0
         && a.max_y() <= b.max_y() + 1.0
+}
+
+/// The middle of `a` lies within `b` (a box scrolled partly out of the
+/// page still counts as the page's).
+fn centered_in(a: &Rect, b: &Rect) -> bool {
+    let (cx, cy) = (a.x + a.w / 2.0, a.y + a.h / 2.0);
+    cx >= b.x && cx <= b.max_x() && cy >= b.y && cy <= b.max_y()
 }
 
 impl TextSource for WinTextSource {
@@ -1525,6 +2057,29 @@ impl TextSource for WinTextSource {
                 }
                 out
             }
+            Target::Tree {
+                ref pattern,
+                ref pieces,
+                clip,
+            } => {
+                let mut out = Vec::new();
+                for p in pieces {
+                    let a = utf16.start.max(p.u.start);
+                    let b = utf16.end.min(p.u.end);
+                    if a >= b {
+                        continue;
+                    }
+                    let sub = utf16_slice(text, a - utf16.start..b - utf16.start);
+                    let rects = unsafe { tree_span_rects(pattern, p, a - p.u.start, b - p.u.start, sub) };
+                    out.extend(
+                        rects
+                            .into_iter()
+                            .filter(|r| shows_in(r, &clip))
+                            .map(|r| (r, clip)),
+                    );
+                }
+                out
+            }
             Target::Label { rect, clip, len16 } => {
                 let mut out = Vec::new();
                 let whole = utf16.end - utf16.start.min(utf16.end) >= len16 * 9 / 10;
@@ -1572,6 +2127,31 @@ impl TextSource for WinTextSource {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn list_markers() {
+        for m in ["•", " • ", "1.", "12)", "b.", "iv)", "–"] {
+            assert!(super::list_marker(m), "{m}");
+        }
+        for t in ["• item", "1. first", "Done", "e.g.", "", "Inc."] {
+            assert!(!super::list_marker(t), "{t}");
+        }
+    }
+
+    #[test]
+    fn tree_paragraph_line_breaks_keep_utf16_lengths() {
+        let mut b = TreeBuild::default();
+        b.hard_break();
+        assert_eq!(b.text, "", "nothing to end yet");
+        b.text.push_str("Héllo 😀 there  ");
+        b.u16_len = b.text.encode_utf16().count();
+        b.hard_break();
+        b.hard_break();
+        assert_eq!(b.text, "Héllo 😀 there\n");
+        assert_eq!(b.u16_len, b.text.encode_utf16().count());
+        assert!(visually_hidden(&Rect::new(0.0, 0.0, 1.0, 1.0)));
+        assert!(!visually_hidden(&Rect::new(0.0, 0.0, 400.0, 1.0)));
+    }
 
     #[test]
     fn remote_screens_are_read_by_screenshot() {
