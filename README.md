@@ -26,8 +26,8 @@ Download the latest build from [Releases](../../releases).
 ## How it works
 
 - **Model.** A small on-device classifier scores each paragraph (or slide)
-  and marks it Likely or Possibly AI. Model weights are not in this repo;
-  prebuilt downloads include them.
+  and marks it Likely or Possibly AI. The model is currently closed (see
+  [Model](#model)).
 - **Phrase rules.** `rules/default.toml` lists tell-tale wording ("it's worth
   noting", "a testament to") with a short explanation for each. Rules can be
   edited or switched off in Settings.
@@ -42,6 +42,51 @@ AI-written text, especially short or heavily edited passages, and it
 sometimes flags text a person wrote, especially formal writing. A mark is a
 hint, not proof. Don't use it as the only basis for decisions about a person, such
 as grading, hiring or discipline.
+
+## Model
+
+The trained model is currently closed. Its weights aren't in this repo.
+They ship inside the release downloads under
+[MODEL_LICENSE.md](MODEL_LICENSE.md). The code, including the training
+scripts in `scripts/ml`, is MIT. A build from source has no model until you
+add one.
+
+### Use your own model
+
+Tells runs any BERT classifier saved by Hugging Face Transformers
+(`BertForSequenceClassification` with `num_labels=2`, label 0 = human,
+label 1 = AI). Inputs are cut at 256 tokens.
+
+1. Save the model and its fast tokenizer with `save_pretrained`, so the
+   folder has `config.json`, `model.safetensors` and `tokenizer.json`.
+2. Add a `tells.json` next to them:
+
+   ```json
+   {
+     "name": "My Model",
+     "kind": "message",
+     "threshold_low": 0.999,
+     "threshold_normal": 0.995,
+     "threshold_high": 0.98
+   }
+   ```
+
+   - `kind`: `"message"` (emails, chat, documents; also used on slides),
+     `"slide"` (slide text; also used everywhere else) or `"multi"` (one
+     encoder with a `head_message` and a `head_slide`; see
+     `scripts/ml/train_multi.py`).
+   - The thresholds are the AI probability at which a paragraph is marked
+     at Low, Normal and High sensitivity. Pick them from scores on human
+     text the model never saw. Without them the defaults are very strict
+     (Normal is 0.9986).
+   - Optional: `"dtype": "bf16"` if the weights are stored as bfloat16.
+3. Copy the folder into the models folder under a name of your choice:
+   - Mac: `~/Library/Application Support/Tells/models/<name>/`
+   - Windows: `%LOCALAPPDATA%\Tells\models\<name>\`
+4. Open Settings… in Tells and choose it under Model.
+
+Tells never changes or deletes model folders, so a new version should go in
+a new folder.
 
 ## What it reads
 
