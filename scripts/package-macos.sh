@@ -152,6 +152,7 @@ TELLS_APP="$STAGE/Tells.app" TELLS_BIN_DIR="$BIN" TELLS_SIGN_ID="$SIGN_ID" \
 ln -s /Applications "$STAGE/Applications"
 cp packaging/README.md "$STAGE/README.md"
 cp packaging/uninstall.sh "$STAGE/uninstall.sh"
+cp LICENSE MODEL_LICENSE.md "$STAGE/"
 chmod +x "$STAGE/uninstall.sh"
 
 # --- Disk image -------------------------------------------------------------

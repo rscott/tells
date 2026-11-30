@@ -38,6 +38,7 @@ New-Item -ItemType Directory -Force $Out | Out-Null
 Copy-Item "$BinDir\tells.exe" $Out
 Copy-Item "$BinDir\tells-host.exe" $Out
 Copy-Item -Recurse "extensions\chrome" "$Out\ChromeExtension"
+Copy-Item "LICENSE", "MODEL_LICENSE.md" $Out
 
 $included = @()
 foreach ($n in ($Models -join ",").Split(",", [StringSplitOptions]::RemoveEmptyEntries)) {
