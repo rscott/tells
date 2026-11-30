@@ -1,6 +1,6 @@
 # Trademarks
 
-"Tells" and the Tells robot icon are trademarks of the Tells authors. The
+"Tells" and the Tells robot icon are trademarks of Ryan Scott. The
 MIT license covers the code, not the name or the icon.
 
 You're welcome to fork, modify and redistribute the code. If you publish a
