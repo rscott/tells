@@ -7,6 +7,8 @@ Hover a mark to see why it was flagged.
 Everything runs on your computer. Text is checked in memory and never sent,
 logged or stored.
 
+Website: [usetells.app](https://usetells.app)
+
 ## Install
 
 Download the latest build from [Releases](../../releases).
