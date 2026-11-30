@@ -95,3 +95,7 @@ scripts/            build scripts; corpus, training and evaluation tools
 
 Rule ids and groupings are adapted from FeedHive's AI Slop Detector (MIT).
 See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+## License
+
+MIT. See [LICENSE](LICENSE).
