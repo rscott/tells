@@ -43,10 +43,12 @@ sometimes flags text a person wrote, especially formal writing. A mark is a
 hint, not proof. Don't use it as the only basis for decisions about a person, such
 as grading, hiring or discipline.
 
-In our tests on six public test sets, Tells 0.2.0 flagged fewer human-written
-texts at its Normal setting than six other downloadable detectors, and missed
-more AI text than several of them. See [docs/benchmarks.md](docs/benchmarks.md)
-for the full tables, the ranges and where Tells loses.
+In a University of Chicago benchmark, with every detector set to flag at most
+0.5% of human text, Tells 0.2.0 caught 93% of AI text (Pangram's paid service
+caught 99.8%). At its stricter Normal setting it flagged 0 of 1,983 human
+passages and caught 74% of the AI ones. See
+[docs/benchmarks.md](docs/benchmarks.md) for all six test sets, the ranges and
+where Tells loses.
 
 ## Model
 

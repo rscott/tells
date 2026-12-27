@@ -2,7 +2,20 @@
 
 Tested December 27, 2026, on public test sets that other groups made. Tells ran as shipped in 0.2.0, at its Normal setting.
 
-**In short.** At normal settings, Tells flagged fewer human-written texts than each of the six other downloadable detectors on all six test sets, including 0 of 1,983 human passages in the University of Chicago audit and 0 of 91 essays by non-native English writers. The cost is that it misses more AI text than several of them. Pangram, the strongest detector here, catches more on the two sets with the newest AI models. Tells is weak on AI models from 2023 and earlier (DetectRL and MAGE). On those two sets and RAID, 0.2.0 catches less than 0.1.x did at its Normal setting, in exchange for far fewer false alarms.
+**In short, at the same false-alarm rate.** With every detector set to flag at most 0.5% of the human texts in each set, this is the AI text caught:
+
+| Test set | Tells 0.2.0 | Tells 0.1.x | Pangram (paid) | Pangram (open) | desklib | fakespot |
+|---|---|---|---|---|---|---|
+| Chicago audit, all | 93.4% | 43.3% | 99.8% | 99.2% | 86.8% | 94.8% |
+| Chicago audit, short reviews | 96.3% | 80.0% | 99.5% | 98.0% | 73.6% | 88.4% |
+| Zhao, paragraphs | 47.6% | 32.5% | – | 55.2% | 27.8% | 24.8% |
+| RAID, paragraphs | 49.8% | 51.4% | – | 31.8% | 58.5% | 50.9% |
+| DetectRL, paragraphs | 13.1% | 20.2% | – | 26.0% | 37.1% | 39.2% |
+| MAGE, paragraphs | 12.6% | 11.7% | – | 1.7% | 44.7% | 26.6% |
+
+Pangram, the strongest detector here, catches more on the two sets with the newest AI models (the audit and Zhao). Tells is weak on AI models from 2023 and earlier (DetectRL and MAGE).
+
+**Out of the box.** At normal settings, Tells flagged fewer human-written texts than each of the six other downloadable detectors on all six test sets, including 0 of 1,983 human passages in the audit and 0 of 91 essays by non-native English writers. Pangram's paid service also flagged 0 of the 1,983. The cost is that Tells misses more AI text than several of them: it caught 74% in the audit, and Pangram's paid service caught 98%. On RAID, DetectRL and MAGE, 0.2.0 catches less than 0.1.x did at its Normal setting, in exchange for far fewer false alarms.
 
 A mark is a hint, not proof.
 
