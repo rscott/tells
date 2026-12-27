@@ -4,7 +4,8 @@
 //! - model versions bundled in `Contents/Resources/Models/<name>` are
 //!   copied to `~/Library/Application Support/Tells/models/<name>` when that
 //!   folder doesn't exist yet (an installed version is never changed or
-//!   removed), plus the bundled default `models.json` when there is none;
+//!   removed), plus the bundled default `models.json` when there is none,
+//!   or when the choice is still the previous release's default;
 //! - the bundled Chrome extension (`Contents/Resources/ChromeExtension`)
 //!   is copied to `Application Support/Tells/chrome-extension` when missing
 //!   or different, for Chrome's "Load unpacked";
@@ -43,6 +44,9 @@ pub struct Report {
     /// Bundled versions left alone because that folder already exists.
     pub models_kept: Vec<String>,
     pub selection_created: bool,
+    /// The model choice moved to this release's default, because it was
+    /// still the previous release's.
+    pub selection_upgraded: bool,
     pub extension_updated: bool,
     /// Path written to the Chrome manifest, when it was (re)written.
     pub host_registered: Option<PathBuf>,
@@ -53,7 +57,7 @@ pub struct Report {
 impl Report {
     /// Whether the installed models or the model choice changed.
     pub fn models_changed(&self) -> bool {
-        !self.models_copied.is_empty() || self.selection_created
+        !self.models_copied.is_empty() || self.selection_created || self.selection_upgraded
     }
 }
 
@@ -218,8 +222,56 @@ fn install_models(bundled: &Path, support: &Path, r: &mut Report) -> std::io::Re
     if !sel.exists() && default_sel.is_file() {
         std::fs::copy(&default_sel, &sel)?;
         r.selection_created = true;
+    } else if default_sel.is_file() {
+        r.selection_upgraded = upgrade_selection(&sel, &default_sel, support)?;
+    }
+    if default_sel.is_file() {
+        // What this release picked, so the next one can tell a default from
+        // a choice the user made.
+        let last = support.join(LAST_DEFAULT);
+        let now = std::fs::read(&default_sel)?;
+        if std::fs::read(&last).ok().as_deref() != Some(&now[..]) {
+            std::fs::write(&last, now)?;
+        }
     }
     Ok(())
+}
+
+/// The default `models.json` the last release with bundled models set.
+const LAST_DEFAULT: &str = "default-models.json";
+/// The default in releases up to 0.1.2, which didn't record it.
+const FIRST_DEFAULT: &str = "student12-mined2";
+
+/// Move a choice that is still the previous default to the new one. Any
+/// other choice (another version, or a model turned off) is left alone.
+fn upgrade_selection(sel: &Path, default_sel: &Path, support: &Path) -> std::io::Result<bool> {
+    let read = |p: &Path| -> Option<serde_json::Value> { serde_json::from_slice(&std::fs::read(p).ok()?).ok() };
+    let (Some(cur), Some(new)) = (read(sel), read(default_sel)) else {
+        return Ok(false);
+    };
+    let old = read(&support.join(LAST_DEFAULT))
+        .unwrap_or_else(|| serde_json::json!({"slide": FIRST_DEFAULT, "message": FIRST_DEFAULT}));
+    // "@slide" (the slide model everywhere) is the same choice as naming it.
+    let picks = |v: &serde_json::Value| {
+        let slide = v["slide"].clone();
+        let message = if v["message"] == "@slide" { slide.clone() } else { v["message"].clone() };
+        (slide, message)
+    };
+    if picks(&cur) != picks(&old) || picks(&new) == picks(&old) {
+        return Ok(false);
+    }
+    // The new default's versions must be in place before they're chosen.
+    let (a, b) = picks(&new);
+    let installed = |v: &serde_json::Value| {
+        v.as_str().is_none_or(|n| support.join("models").join(n).join("model.safetensors").is_file())
+    };
+    if !installed(&a) || !installed(&b) {
+        return Ok(false);
+    }
+    let tmp = sel.with_extension("json.partial");
+    std::fs::copy(default_sel, &tmp)?;
+    std::fs::rename(&tmp, sel)?;
+    Ok(true)
 }
 
 /// Copy a folder tree, keeping file modification times (the model list
@@ -535,6 +587,57 @@ mod tests {
         std::fs::create_dir_all(app.join("Contents/MacOS")).unwrap();
         std::fs::write(app.join("Contents/MacOS/tells-host"), "").unwrap();
         app
+    }
+
+    #[test]
+    fn an_update_moves_only_an_untouched_default() {
+        let root = tmp("upgrade");
+        let bundled = root.join("Models");
+        let add = |n: &str| {
+            std::fs::create_dir_all(bundled.join(n)).unwrap();
+            std::fs::write(bundled.join(n).join("model.safetensors"), n).unwrap();
+        };
+        let pick = |n: &str| format!("{{\"slide\":\"{n}\",\"message\":\"{n}\"}}\n");
+        let ship = |n: &str| {
+            add(n);
+            std::fs::write(bundled.join("models.json"), pick(n)).unwrap();
+        };
+        let run = |sup: &Path| {
+            let mut r = Report::default();
+            install_models(&bundled, sup, &mut r).unwrap();
+            (r.selection_upgraded, std::fs::read_to_string(sup.join("models.json")).unwrap())
+        };
+        let had = |name: &str, sel: String| {
+            let sup = root.join(name);
+            std::fs::create_dir_all(&sup).unwrap();
+            std::fs::write(sup.join("models.json"), sel).unwrap();
+            sup
+        };
+
+        ship("new1");
+        // 0.1.2's default, never touched: moves, once.
+        let a = had("a", pick(FIRST_DEFAULT));
+        assert_eq!(run(&a), (true, pick("new1")));
+        assert_eq!(run(&a), (false, pick("new1")));
+        // Going back to the old version afterwards sticks.
+        std::fs::write(a.join("models.json"), pick(FIRST_DEFAULT)).unwrap();
+        assert_eq!(run(&a), (false, pick(FIRST_DEFAULT)));
+        // Another version, a mix, or a model turned off is the user's choice.
+        for (n, s) in [
+            ("b", pick("mine")),
+            ("c", format!("{{\"slide\":\"{FIRST_DEFAULT}\",\"message\":null}}\n")),
+            ("d", format!("{{\"slide\":\"mine\",\"message\":\"{FIRST_DEFAULT}\"}}\n")),
+        ] {
+            assert_eq!(run(&had(n, s.clone())), (false, s));
+        }
+        let e = had("e", format!("{{\"slide\":\"{FIRST_DEFAULT}\",\"message\":\"@slide\"}}"));
+        assert_eq!(run(&e), (true, pick("new1")));
+
+        // The next release moves an untouched "new1", not the choice in `a`.
+        ship("new2");
+        assert_eq!(run(&e), (true, pick("new2")));
+        assert_eq!(run(&a), (false, pick(FIRST_DEFAULT)));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

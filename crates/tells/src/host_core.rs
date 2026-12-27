@@ -210,13 +210,27 @@ fn scan_bits(engine: &Engine, texts: &[String], opts: Options) -> (Vec<Value>, V
     )
 }
 
-/// Add a model flag to each text the slide model reads like AI writing.
+/// The model's verdict on one text: the score, and whether only a part of
+/// it flags (the text as a whole doesn't).
+#[derive(Clone, Copy)]
+struct Flag {
+    p: f32,
+    part: bool,
+}
+
+/// Add a model flag to each text the model reads like AI writing. A text
+/// is judged the way the Tells app judges a message
+/// (`slop_engine::passage::pieces`): cut into paragraphs, the pieces'
+/// log-odds averaged by words; when the whole doesn't flag, a paragraph
+/// that does on its own gets its own mark. So a page block, a shared
+/// paragraph and the same words in the Mac or Windows app get the same
+/// verdict.
 fn model_flags(
     host: &mut Host,
     texts: &[String],
     sensitivity: Sensitivity,
     paragraphs: &mut [Value],
-) -> Vec<Option<f32>> {
+) -> Vec<Option<Flag>> {
     let mut flagged = vec![None; texts.len()];
     let Some(m) = &host.model else { return flagged };
     let th = match sensitivity {
@@ -225,44 +239,92 @@ fn model_flags(
         Sensitivity::High => m.thresholds.high,
     };
     let mut fresh = 0;
-    for (i, (t, out)) in texts.iter().zip(paragraphs.iter_mut()).enumerate() {
-        if t.split_whitespace().count() < MODEL_MIN_WORDS || !slop_model::is_prose(t) {
+    'texts: for (i, (t, out)) in texts.iter().zip(paragraphs.iter_mut()).enumerate() {
+        let pieces = slop_engine::passage::pieces(t, false);
+        let whole = pieces
+            .iter()
+            .map(|p| p.text.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        if whole.split_whitespace().count() < MODEL_MIN_WORDS || !slop_model::is_prose(&whole) {
             continue;
         }
-        use std::hash::{Hash, Hasher};
-        let mut h = std::collections::hash_map::DefaultHasher::new();
-        t.hash(&mut h);
-        let k = h.finish();
-        let p = match host.scores.get(&k) {
-            Some(&p) => p,
-            None => {
-                if fresh >= MODEL_NEW_PER_REQUEST {
-                    continue;
+        // Each piece's log-odds, scored once per text seen.
+        let mut margins = Vec::with_capacity(pieces.len());
+        for pc in &pieces {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            pc.text.hash(&mut h);
+            let k = h.finish();
+            let mg = match host.scores.get(&k) {
+                Some(&v) => v,
+                None => {
+                    if fresh >= MODEL_NEW_PER_REQUEST {
+                        // The rest wait for the next scan.
+                        continue 'texts;
+                    }
+                    fresh += 1;
+                    let Ok(v) = m.margin(&pc.text) else {
+                        continue 'texts;
+                    };
+                    if host.scores.len() >= MODEL_CACHE {
+                        host.scores.clear();
+                    }
+                    host.scores.insert(k, v);
+                    v
                 }
-                fresh += 1;
-                let Ok(p) = m.score(t) else { continue };
-                if host.scores.len() >= MODEL_CACHE {
-                    host.scores.clear();
-                }
-                host.scores.insert(k, p);
-                p
-            }
+            };
+            margins.push(mg);
+        }
+        let sigmoid = |x: f64| (1.0 / (1.0 + (-x).exp())) as f32;
+        let (mut sum, mut weight) = (0.0f64, 0usize);
+        for (pc, &mg) in pieces.iter().zip(&margins) {
+            let w = pc.text.split_whitespace().count();
+            sum += mg as f64 * w as f64;
+            weight += w;
+        }
+        let p = sigmoid(sum / weight.max(1) as f64);
+        let Value::Array(a) = out else { continue };
+        let what = if m.kind() == "message" {
+            "message"
+        } else {
+            "text"
+        };
+        let mark = |range: std::ops::Range<usize>, p: f32, why: String| {
+            let g = m.grade(p);
+            let s = why::severity_of(g);
+            let u16_at = |b: usize| t.get(..b).map_or(0, |s| s.encode_utf16().count());
+            json!({"start": u16_at(range.start), "end": u16_at(range.end),
+                   "name": slop_model::grade_title(g),
+                   "severity": sev(s),
+                   "line": slop_platform::LineStyle::of(s).key(),
+                   "why": why,
+                   "kind": "model"})
         };
         if p >= th {
-            flagged[i] = Some(p);
-            if let Value::Array(a) = out {
-                let g = m.grade(p);
-                let s = why::severity_of(g);
-                a.push(json!({"start": 0, "end": t.encode_utf16().count(),
-                              "name": slop_model::grade_title(g),
-                              "severity": sev(s),
-                              "line": slop_platform::LineStyle::of(s).key(),
-                              "why": m.why(p, if m.kind() == "message" { "message" } else { "text" }),
-                              "kind": "model"}));
+            flagged[i] = Some(Flag { p, part: false });
+            a.push(mark(0..t.len(), p, m.why(p, what)));
+            continue;
+        }
+        // The text as a whole doesn't read as AI-written, but a paragraph
+        // in it might: mark just that part.
+        for (pc, &mg) in pieces.iter().zip(&margins) {
+            let pp = sigmoid(mg as f64);
+            if pp >= th {
+                let top = flagged[i].map_or(pp, |f: Flag| f.p.max(pp));
+                flagged[i] = Some(Flag { p: top, part: true });
+                let mut why = m.why(pp, "paragraph");
+                why.push_str(&format!(" {}", part_note(what)));
+                a.push(mark(pc.range.clone(), pp, why));
             }
         }
     }
     flagged
+}
+
+/// Said of a part flagged when the whole text isn't (as in the Tells app).
+fn part_note(what: &str) -> String {
+    format!("This part reads like AI writing on its own; the {what} as a whole doesn't.")
 }
 
 /// Texts explained per request (the model's key sentences, about 10 ms
@@ -275,7 +337,7 @@ fn cards(
     host: &mut Host,
     texts: &[String],
     bits: Bits,
-    flagged: &[Option<f32>],
+    flagged: &[Option<Flag>],
     sensitivity: Sensitivity,
     family_names: bool,
 ) -> Vec<Value> {
@@ -286,19 +348,26 @@ fn cards(
         let mut sentences = Vec::new();
         let mut drops = vec![None; phrases.len()];
         let mut family = None;
-        if let (Some(p), Some(m)) = (p, &host.model) {
+        let mut note = None;
+        if let (Some(f), Some(m)) = (p, &host.model) {
+            let p = &f.p;
+            let what = if m.kind() == "message" { "message" } else { "paragraph" };
+            if f.part {
+                note = Some(part_note(if m.kind() == "message" { "message" } else { "text" }));
+            }
             family = host.family.line(family_names, t);
             verdict = Some(why::ModelVerdict {
                 grade: m.grade(*p),
                 q: m.human_percentile(*p),
-                what: if m.kind() == "message" { "message" } else { "paragraph" },
+                what: if f.part { "paragraph" } else { what },
                 name: host.model_name.clone(),
             });
             use std::hash::{Hash, Hasher};
             let mut h = std::collections::hash_map::DefaultHasher::new();
             t.hash(&mut h);
             let k = h.finish();
-            if !host.explained.contains_key(&k) && explained < EXPLAIN_PER_REQUEST {
+            // A part's card has no key sentences (as in the Tells app).
+            if !f.part && !host.explained.contains_key(&k) && explained < EXPLAIN_PER_REQUEST {
                 explained += 1;
                 let units = m
                     .explain(&[t.as_str()], EXPLAIN_UNITS)
@@ -314,7 +383,9 @@ fn cards(
                 }
                 host.explained.insert(k, units);
             }
-            sentences = host.explained.get(&k).cloned().unwrap_or_default();
+            if !f.part {
+                sentences = host.explained.get(&k).cloned().unwrap_or_default();
+            }
             let ranges: Vec<std::ops::Range<usize>> = phrases.iter().map(|p| p.0.clone()).collect();
             drops = host.drops.drops(m, t, &ranges);
         }
@@ -328,7 +399,7 @@ fn cards(
                 .collect(),
             styles,
             sensitivity,
-            note: None,
+            note,
             family,
         });
         out.push(card.map_or(Value::Null, |c| card_json(&c)));

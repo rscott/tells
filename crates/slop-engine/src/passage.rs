@@ -312,31 +312,108 @@ impl Memory {
         let Some(p) = self.passages.get(&id) else {
             return Vec::new();
         };
-        let mut out: Vec<String> = Vec::new();
-        let mut cur = String::new();
-        for l in &p.lines {
-            let t = l.text.expose();
-            let n = words(&cur);
-            let full = n >= CHUNK_MIN_WORDS && (l.starts || n + words(t) > CHUNK_MAX_WORDS);
-            if full {
-                out.push(std::mem::take(&mut cur));
-            }
-            if !cur.is_empty() {
-                cur.push('\n');
-            }
-            cur.push_str(t);
-        }
-        if !cur.is_empty() {
-            match out.last_mut() {
-                Some(last) if words(&cur) < CHUNK_MIN_WORDS => {
-                    last.push('\n');
-                    last.push_str(&cur);
-                }
-                _ => out.push(cur),
-            }
-        }
-        out
+        let lines: Vec<(&str, bool)> = p
+            .lines
+            .iter()
+            .map(|l| (&l.text.expose()[..], l.starts))
+            .collect();
+        chunk_lines(&lines)
+            .into_iter()
+            .map(|r| lines[r].iter().map(|l| l.0).collect::<Vec<_>>().join("\n"))
+            .collect()
     }
+}
+
+/// Which lines make each piece the model judges: paragraphs (a line that
+/// starts one), short ones joined to the next, long ones split at lines.
+/// `lines` are each line's text and whether it starts a paragraph; the
+/// result is ranges of line indices.
+fn chunk_lines(lines: &[(&str, bool)]) -> Vec<std::ops::Range<usize>> {
+    let mut out: Vec<std::ops::Range<usize>> = Vec::new();
+    let (mut from, mut n) = (0, 0);
+    for (i, &(t, starts)) in lines.iter().enumerate() {
+        let full = n >= CHUNK_MIN_WORDS && (starts || n + words(t) > CHUNK_MAX_WORDS);
+        if full {
+            out.push(from..i);
+            (from, n) = (i, 0);
+        }
+        n += words(t);
+    }
+    if from < lines.len() {
+        match out.last_mut() {
+            Some(last) if n < CHUNK_MIN_WORDS => last.end = lines.len(),
+            _ => out.push(from..lines.len()),
+        }
+    }
+    out
+}
+
+/// A line without a leading clock time ("11:20 AM ", "9:05 "): a message
+/// read through accessibility can open with its time.
+pub fn strip_clock(l: &str) -> &str {
+    let t = l.trim_start();
+    let Some((first, rest)) = t.split_once(' ') else {
+        return l;
+    };
+    let (h, m) = first.split_once(':').unwrap_or(("", ""));
+    let is_time = !h.is_empty()
+        && h.len() <= 2
+        && m.len() == 2
+        && h.bytes().all(|b| b.is_ascii_digit())
+        && m.bytes().all(|b| b.is_ascii_digit());
+    if !is_time {
+        return l;
+    }
+    let rest = rest.trim_start();
+    for ampm in ["AM ", "PM ", "am ", "pm "] {
+        if let Some(r) = rest.strip_prefix(ampm) {
+            return r;
+        }
+    }
+    rest
+}
+
+/// One piece of a text that the model judges on its own: its lines joined
+/// by newlines, and the bytes of the text it covers.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Piece {
+    pub range: std::ops::Range<usize>,
+    pub text: String,
+}
+
+/// A text (one message, one paragraph, one page block) cut into the pieces
+/// the model judges, as the Tells app cuts a message: a chat header line
+/// ("Dana Lee 9:00 AM") and a leading time are not writing; each line
+/// starts a paragraph, except in text read from a screenshot (`by_shot`),
+/// where a line may only be a wrap and only bullets start one. Every
+/// surface judges a text this way, so the same words get the same verdict
+/// on the Mac, on Windows, in the browsers and on the iPhone.
+pub fn pieces(text: &str, by_shot: bool) -> Vec<Piece> {
+    let mut lines: Vec<(&str, bool, std::ops::Range<usize>)> = Vec::new();
+    let mut at = 0;
+    let skip = text.lines().next().is_some_and(is_header) as usize;
+    for (k, raw) in text.split('\n').enumerate() {
+        let start = at;
+        at += raw.len() + 1;
+        if k < skip {
+            continue;
+        }
+        let l = if k == skip { strip_clock(raw) } else { raw };
+        let l = l.trim();
+        if l.is_empty() {
+            continue;
+        }
+        let off = start + (l.as_ptr() as usize - raw.as_ptr() as usize);
+        lines.push((l, k == skip || !by_shot || is_bullet(l), off..off + l.len()));
+    }
+    let plain: Vec<(&str, bool)> = lines.iter().map(|l| (l.0, l.1)).collect();
+    chunk_lines(&plain)
+        .into_iter()
+        .map(|r| Piece {
+            range: lines[r.start].2.start..lines[r.end - 1].2.end,
+            text: lines[r].iter().map(|l| l.0).collect::<Vec<_>>().join("\n"),
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -476,6 +553,37 @@ mod tests {
         let c = late.observe(&view(&MSG[4..], &[0, 1]));
         late.observe(&view(&MSG, &[0, 2, 3, 4, 5]));
         assert_eq!(late.chunks(c), before);
+    }
+
+    #[test]
+    fn pieces_cut_like_remembered_messages() {
+        // A text read whole is cut exactly as a message seen whole.
+        for by_shot in [false, true] {
+            let text = MSG.join("\n");
+            let starts: Vec<usize> = (0..MSG.len())
+                .filter(|&i| i == 0 || !by_shot || is_bullet(MSG[i]))
+                .collect();
+            let mut m = Memory::default();
+            let id = m.observe(&view(&MSG, &starts));
+            let ps = pieces(&text, by_shot);
+            let want = m.chunks(id);
+            assert_eq!(ps.iter().map(|p| p.text.clone()).collect::<Vec<_>>(), want);
+            for p in &ps {
+                assert_eq!(
+                    text[p.range.clone()].replace("\n", " "),
+                    p.text.replace("\n", " ")
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn pieces_skip_a_chat_header_and_time() {
+        let t = "Dana Lee 9:00 AM\n  10:02 AM one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen";
+        let ps = pieces(t, false);
+        assert_eq!(ps.len(), 1);
+        assert!(ps[0].text.starts_with("one two"), "{:?}", ps[0]);
+        assert_eq!(&t[ps[0].range.clone()], ps[0].text);
     }
 
     #[test]

@@ -19,3 +19,23 @@ fn chrome_has_the_shared_extension_files() {
         );
     }
 }
+
+/// The extensions' content.js reads pages with the shared reader
+/// (extensions/shared/reader.js).
+#[test]
+fn page_readers_have_the_shared_reader() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let reader = std::fs::read_to_string(root.join("extensions/shared/reader.js")).unwrap();
+    let words = |s: &str| s.split_whitespace().map(str::to_owned).collect::<Vec<_>>();
+    for f in ["extensions/shared/content.js"] {
+        let text = std::fs::read_to_string(root.join(f)).unwrap();
+        let a = text.find("// BEGIN shared reader").expect(f);
+        let b = text[a..].find("// END shared reader").expect(f) + a;
+        let block = &text[a..b];
+        let body = &block[block.find('\n').unwrap_or(0)..];
+        assert!(
+            words(body) == words(&reader),
+            "{f} has an old copy of extensions/shared/reader.js: run node scripts/sync-extensions.mjs"
+        );
+    }
+}

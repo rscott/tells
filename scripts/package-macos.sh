@@ -8,7 +8,11 @@
 #
 #   scripts/package-macos.sh                 # every model under models/
 #   scripts/package-macos.sh --models work2,msg3
+#   scripts/package-macos.sh --models new --default new   # a release
 #   scripts/package-macos.sh --no-models
+#
+# --default writes the bundled models.json choosing that version; without it,
+# the choice made on this Mac is used when its models are included.
 #
 # Environment (all optional):
 #   TELLS_SIGN_ID=...      signing identity; default: the first "Developer ID
@@ -29,12 +33,15 @@ ROOT="$(pwd)"
 export PATH="$HOME/.cargo/bin:$PATH"
 
 MODELS="all"
+DEFAULT=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --models) MODELS="${2:?--models needs a,b,c}"; shift 2 ;;
     --models=*) MODELS="${1#--models=}"; shift ;;
+    --default) DEFAULT="${2:?--default needs a model name}"; shift 2 ;;
+    --default=*) DEFAULT="${1#--default=}"; shift ;;
     --no-models) MODELS=""; shift ;;
-    -h|--help) sed -n '2,22p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,26p' "$0"; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
 done
@@ -129,7 +136,10 @@ if [ -n "$MODELS" ]; then
   # The menu choice made on this Mac, as the default for a fresh install,
   # when every model it names is included.
   sel="$MODELS_ROOT/models.json"
-  if [ -f "$sel" ] && python3 - "$sel" "${included[@]}" <<'PY'
+  if [ -n "$DEFAULT" ]; then
+    [ -d "$RES/Models/$DEFAULT" ] || { echo "--default $DEFAULT is not among the models" >&2; exit 1; }
+    printf '{"slide":"%s","message":"%s"}\n' "$DEFAULT" "$DEFAULT" > "$RES/Models/models.json"
+  elif [ -f "$sel" ] && python3 - "$sel" "${included[@]}" <<'PY'
 import json, sys
 sel = json.load(open(sys.argv[1]))
 have = set(sys.argv[2:])

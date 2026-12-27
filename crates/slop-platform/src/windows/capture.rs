@@ -1488,7 +1488,8 @@ impl WinTextSource {
                         // Keep the run's own offsets: trim only its ends.
                         let lead = line.len() - line.trim_start().len();
                         let lead16 = line[..lead].encode_utf16().count();
-                        para.add(vi, base16 + lead16, trimmed);
+                        let open = !line.ends_with(char::is_whitespace);
+                        para.add(vi, base16 + lead16, trimmed, open);
                     }
                     base16 += len16 + 1;
                 }
@@ -1667,15 +1668,27 @@ struct ParaBuild {
     text: String,
     u16_len: usize,
     pieces: Vec<Piece>,
+    /// The last run's screen line ended with no space after it.
+    open: bool,
 }
 
+/// Characters a line may wrap after without a space ("film—handles",
+/// "well-known", "and/or").
+const BREAK_AFTER: [char; 5] = ['-', '\u{2010}', '\u{2013}', '\u{2014}', '/'];
+
 impl ParaBuild {
-    fn add(&mut self, vis: usize, base16: usize, run: &str) {
-        if !self.text.is_empty() && !self.text.ends_with(char::is_whitespace) {
-            // A soft wrap between screen lines reads as a space.
+    /// Add a screen line's run (trimmed). `open`: its line ended with no
+    /// whitespace after the text (browsers keep a wrapped line's trailing
+    /// space in its range, so a line without one wrapped inside a word).
+    fn add(&mut self, vis: usize, base16: usize, run: &str, open: bool) {
+        // A soft wrap between screen lines reads as a space, unless the
+        // line wrapped after a dash or slash with no space in the text.
+        let glued = self.open && self.text.ends_with(BREAK_AFTER);
+        if !self.text.is_empty() && !self.text.ends_with(char::is_whitespace) && !glued {
             self.text.push(' ');
             self.u16_len += 1;
         }
+        self.open = open;
         let n = run.encode_utf16().count();
         self.pieces.push(Piece {
             vis,
@@ -2126,6 +2139,30 @@ impl TextSource for WinTextSource {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn soft_wraps_join_as_written() {
+        let mut p = super::ParaBuild::default();
+        // Chromium's screen-line ranges, trimmed, with whether each line
+        // ended without a space after its text.
+        p.add(0, 0, "and wounds he passes", false);
+        p.add(1, 0, "down. Each version of the story\u{2014}text, stage, and film\u{2014}", true);
+        p.add(2, 0, "handles that and a well-", true);
+        p.add(3, 0, "known one, then a dash -", false);
+        p.add(4, 0, "and an end.", true);
+        assert_eq!(
+            p.text,
+            "and wounds he passes down. Each version of the story\u{2014}text, stage, and \
+             film\u{2014}handles that and a well-known one, then a dash - and an end."
+        );
+        assert_eq!(p.u16_len, p.text.encode_utf16().count());
+        // A line that ended without a space, but not on a dash, still
+        // gets one (apps that drop the trailing space).
+        let mut q = super::ParaBuild::default();
+        q.add(0, 0, "no trailing space", true);
+        q.add(1, 0, "here", true);
+        assert_eq!(q.text, "no trailing space here");
+    }
+
     use super::*;
 
     #[test]

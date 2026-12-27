@@ -87,6 +87,40 @@ struct Piece {
     frame: Option<Rect>,
     /// Whether its glyphs are laid out inside the clip, once asked.
     shown: Option<bool>,
+    /// The walk put a hard line break before it (a <br>, or it starts a
+    /// new visual line): a re-read keeps it.
+    brk: bool,
+}
+
+/// A paragraph's text from its pieces' current values, joined as the walk
+/// joined them: a newline where the walk found a hard line break, else a
+/// space when neither side brings one. Returns each piece's UTF-16 range.
+fn join_pieces<'a>(
+    values: impl IntoIterator<Item = (&'a str, bool)>,
+) -> (String, Vec<Range<usize>>) {
+    let mut text = String::new();
+    let mut u = 0usize;
+    let mut ranges = Vec::new();
+    for (v, brk) in values {
+        if !text.is_empty() && brk && !text.ends_with('\n') {
+            let trimmed = text.trim_end_matches([' ', '\t']).len();
+            u -= text.len() - trimmed;
+            text.truncate(trimmed);
+            text.push('\n');
+            u += 1;
+        } else if !text.is_empty()
+            && !text.ends_with(char::is_whitespace)
+            && !v.starts_with(char::is_whitespace)
+        {
+            text.push(' ');
+            u += 1;
+        }
+        let n = v.encode_utf16().count();
+        ranges.push(u..u + n);
+        text.push_str(v);
+        u += n;
+    }
+    (text, ranges)
 }
 
 enum Target {
@@ -1215,6 +1249,7 @@ impl MacTextSource {
                         b.u16_len += 1;
                     }
                     let n16 = text.encode_utf16().count();
+                    let brk = b.text.ends_with('\n');
                     b.pieces.push(Piece {
                         el,
                         clip,
@@ -1222,6 +1257,7 @@ impl MacTextSource {
                         u: b.u16_len..b.u16_len + n16,
                         frame,
                         shown: None,
+                        brk,
                     });
                     b.text.push_str(&text);
                     b.u16_len += n16;
@@ -1311,21 +1347,16 @@ impl MacTextSource {
             let snap = match &mut self.targets[i] {
                 Target::Field { .. } => self.read_field(i),
                 Target::Block { pieces } => {
-                    let mut text = String::new();
-                    let mut u = 0usize;
-                    for p in pieces.iter_mut() {
-                        let v = p.el.string_attr(attr::VALUE).unwrap_or_default();
-                        if !text.is_empty()
-                            && !text.ends_with(char::is_whitespace)
-                            && !v.starts_with(char::is_whitespace)
-                        {
-                            text.push(' ');
-                            u += 1;
-                        }
-                        let n = v.encode_utf16().count();
-                        p.u = u..u + n;
-                        text.push_str(&v);
-                        u += n;
+                    // Keep the line breaks the walk found: rules anchor on
+                    // line starts and the model reads lines.
+                    let values: Vec<(String, bool)> = pieces
+                        .iter()
+                        .map(|p| (p.el.string_attr(attr::VALUE).unwrap_or_default(), p.brk))
+                        .collect();
+                    let (text, ranges) =
+                        join_pieces(values.iter().map(|(v, b)| (v.as_str(), *b)));
+                    for (p, r) in pieces.iter_mut().zip(ranges) {
+                        p.u = r;
                     }
                     let len = text.len();
                     (len > 0).then(|| TextSnapshot {
@@ -2259,6 +2290,28 @@ fn word_ranges_utf16(text: &str) -> impl Iterator<Item = Range<usize>> + '_ {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn reread_keeps_the_walks_line_breaks() {
+        use super::join_pieces;
+        // <br><br> between lines: the walk marked the pieces after them.
+        let (t, r) = join_pieces([
+            ("Hi Sam,", false),
+            ("FYI - we are on it.", true),
+            ("Thanks,", true),
+            ("Pat", true),
+        ]);
+        assert_eq!(t, "Hi Sam,\nFYI - we are on it.\nThanks,\nPat");
+        assert_eq!(r, vec![0..7, 8..27, 28..35, 36..39]);
+        // Runs on one line (bold, a link) and a run that only wrapped: spaces.
+        let (t, r) = join_pieces([("A", false), ("bold", false), (" run", false), ("wrapped", false)]);
+        assert_eq!(t, "A bold run wrapped");
+        assert_eq!(r, vec![0..1, 2..6, 6..10, 11..18]);
+        // A break after text ending in a space drops the space.
+        let (t, r) = join_pieces([("Line one ", false), ("Line two", true)]);
+        assert_eq!(t, "Line one\nLine two");
+        assert_eq!(r, vec![0..9, 9..17]);
+    }
+
     use super::*;
 
     #[test]

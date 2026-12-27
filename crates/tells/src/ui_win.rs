@@ -501,6 +501,9 @@ fn run_setup() {
             if r.selection_created {
                 tlog!("setup: default model choice installed");
             }
+            if r.selection_upgraded {
+                tlog!("setup: model choice moved to this release's default");
+            }
             if r.extension_updated {
                 tlog!("setup: chrome extension folder updated");
             }

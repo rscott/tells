@@ -53,8 +53,9 @@ versions that aren't there yet; it never overwrites or deletes one.
 ## Updating
 
 Quit Tells, drag the new Tells onto Applications (replace), and open it.
-New model versions are added, the ones you have are kept, and your model
-choice and rules stay as they are. After an update, click the reload button
+New model versions are added and the ones you have are kept. If you never
+changed the model, Tells moves to the new default; a version you picked
+yourself stays picked. Your rules stay as they are. After an update, click the reload button
 on Tells in `chrome://extensions`.
 
 ## Uninstall

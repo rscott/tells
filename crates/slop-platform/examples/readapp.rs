@@ -1,6 +1,8 @@
 //! Dev tool: read an app's front window the way Tells does, without it
 //! being frontmost. `readapp <bundle id> [passes]` prints each paragraph
-//! read (to stdout only) and the web deck key.
+//! read (to stdout only) and the web deck key. `READAPP_JSON=1` prints one
+//! JSON string per paragraph; `READAPP_OCR=1` reads by screenshot + OCR
+//! (copy tells-ocr next to readapp first).
 #[cfg(target_os = "macos")]
 fn main() {
     use slop_platform::TextSource;
@@ -20,6 +22,11 @@ fn main() {
     };
     let mut src = slop_platform::macos::capture::MacTextSource::new();
     src.set_app(pid, &bid);
+    if std::env::var_os("READAPP_OCR").is_some() {
+        // Read by screenshot + OCR, as the app does for slow apps (needs
+        // tells-ocr next to this binary).
+        src.set_forced(Some(true));
+    }
     for i in 0..passes {
         let t = std::time::Instant::now();
         let snaps = src.snapshots();
