@@ -43,6 +43,11 @@ sometimes flags text a person wrote, especially formal writing. A mark is a
 hint, not proof. Don't use it as the only basis for decisions about a person, such
 as grading, hiring or discipline.
 
+In our tests on six public test sets, Tells 0.2.0 flagged fewer human-written
+texts at its Normal setting than six other downloadable detectors, and missed
+more AI text than several of them. See [docs/benchmarks.md](docs/benchmarks.md)
+for the full tables, the ranges and where Tells loses.
+
 ## Model
 
 The trained model is currently closed. Its weights aren't in this repo.
