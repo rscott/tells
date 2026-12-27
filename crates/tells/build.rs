@@ -6,6 +6,11 @@ fn main() {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
         println!("cargo:rustc-link-arg-bin=tells=-Wl,-dead_strip_dylibs");
         println!("cargo:rustc-link-arg-bin=tells-host=-Wl,-dead_strip_dylibs");
+        // The app takes small window screenshots itself, and its only references
+        // to ScreenCaptureKit are Objective-C class lookups at run time, which
+        // the linker can't see. Keep the framework: up to macOS 27.2 something
+        // else loaded it, but on 27.3 the lookup fails and the reader dies.
+        println!("cargo:rustc-link-arg-bin=tells=-Wl,-needed_framework,ScreenCaptureKit");
         // The Intel build of the OCR helper links @rpath/libswiftCoreMedia
         // (pulled in by the x86_64 SDK); the Swift runtime lives in the OS
         // at /usr/lib/swift, so point the rpath there or dyld aborts.
